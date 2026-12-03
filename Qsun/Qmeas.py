@@ -6,51 +6,50 @@ Created on Thu Jun 17 17:08:42 2021
 """
 import numpy as np
 import math
+from Qsun.Qwave import basis_states
+from Qsun.Qgates import _amplitude, _check, _split, _slice
 
+"""
+Updated on Thursday Dec 03, 2026: vectorized with NumPy (no loop over the 2**n basis states)
+"""
 def measure_all(wavefunction, n_samples):
     """Make a measurement on quibits"""
-    inds = np.random.choice(len(wavefunction.state), n_samples, p=wavefunction.probabilities())
-    return np.unique(np.array(wavefunction.state[inds]), return_counts=True)
+    probs = np.asarray(wavefunction.probabilities(), dtype=np.float64)
+    inds = np.random.choice(len(wavefunction.amplitude), n_samples, p=probs/np.sum(probs))
+    inds, counts = np.unique(inds, return_counts=True)
+    if getattr(wavefunction, '_state', None) is not None:
+        # custom basis states (e.g. quantum walk)
+        return np.unique(np.array(wavefunction.state[np.repeat(inds, counts)]), return_counts=True)
+    return basis_states(wavefunction.qubit_num, inds), counts
+
+def _prob_0(wavefunction, n):
+    """probability of |0> of qubit n"""
+    amplitude = _amplitude(wavefunction)
+    qubit_num = wavefunction.qubit_num
+    _check(qubit_num, n)
+    view, axis = _split(amplitude, qubit_num, [n])
+    a_0 = _slice(view, axis, {n: 0})
+    return np.vdot(a_0, a_0).real, view, axis
 
 def measure_one(wavefunction, n):
     """return a probability of |0> and |1> of qubit n"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    prob_0 = 0
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in range(2**qubit_num):
-        if states[i][n] == '0':
-            prob_0 += abs(amplitude[i])**2
-    prob_0 = round(prob_0, 10)
+    prob_0 = round(_prob_0(wavefunction, n)[0], 10)
     return np.array([prob_0, 1 - prob_0])
 
 def collapse_one(wavefunction, n):
     """Measurement operator which make the Nth qubit collapse into |0> or |1>"""
     """regular error: https://stackoverflow.com/questions/48017053/numpy-random-choice-function-gives-weird-results"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    prob_0 = 0
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in range(2**qubit_num):
-        if states[i][n] == '0':
-            prob_0 += abs(amplitude[i])**2
+    prob_0, view, axis = _prob_0(wavefunction, n)
+    prob_0 = min(max(prob_0, 0.0), 1.0)          # rounding can give 1 + 1e-12
     result_measure = np.random.choice(['0', '1'], 1, p = [prob_0, 1 - prob_0])[0]
     if result_measure == '0':
-        for i in range(2**qubit_num):
-            if states[i][n] == '0':
-                new_amplitude[i] = amplitude[i]/math.sqrt(prob_0)
+        _slice(view, axis, {n: 1})[...] = 0
+        wavefunction.amplitude /= math.sqrt(prob_0)
     elif result_measure == '1':
-        for i in range(2**qubit_num):
-            if states[i][n] == '1':
-                new_amplitude[i] = amplitude[i]/math.sqrt(1 - prob_0)
-    wavefunction.amplitude = new_amplitude
+        _slice(view, axis, {n: 0})[...] = 0
+        wavefunction.amplitude /= math.sqrt(1 - prob_0)
 
-""" 
+"""
 Updated on Tuesday Oct 14, 2025
 """
 def pauli_expectation(wavefunction, qubit_idx, pauli_type):
@@ -58,39 +57,74 @@ def pauli_expectation(wavefunction, qubit_idx, pauli_type):
     Measure expectation value of Pauli operator on a specific qubit
     pauli_type: 'X', 'Y', or 'Z'
     """
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    
+    amplitude = _amplitude(wavefunction)
+    qubit_num = wavefunction.qubit_num
+
     if qubit_idx >= qubit_num or qubit_idx < 0:
         raise TypeError("Index is out of range")
-    
+
     expectation = 0.0
-    
+    view, axis = _split(amplitude, qubit_num, [qubit_idx])
+    a_0 = _slice(view, axis, {qubit_idx: 0})
+    a_1 = _slice(view, axis, {qubit_idx: 1})
+
     if pauli_type == 'X':
-        # <X> = sum of amplitude[i]*conj(amplitude[j]) where state[i] and state[j] differ at qubit_idx
-        cut = 2**(qubit_num - qubit_idx - 1)
-        for i in range(2**qubit_num):
-            if states[i][qubit_idx] == '0':
-                # <i|X|j> where j is i with flipped bit at qubit_idx
-                j = i + cut
-                expectation += 2 * np.real(np.conj(amplitude[i]) * amplitude[j])
-    
+        # <X> = 2 Re sum conj(a_0) a_1, where a_1 is a_0 with flipped bit at qubit_idx
+        expectation = 2 * np.vdot(a_0, a_1).real
+
     elif pauli_type == 'Y':
-        # <Y> similar to X but with imaginary component
-        cut = 2**(qubit_num - qubit_idx - 1)
-        for i in range(2**qubit_num):
-            if states[i][qubit_idx] == '0':
-                j = i + cut
-                expectation += 2 * np.real(-1j * np.conj(amplitude[i]) * amplitude[j])
-    
+        # <Y> = 2 Re sum -i conj(a_0) a_1 = 2 Im sum conj(a_0) a_1
+        expectation = 2 * np.vdot(a_0, a_1).imag
+
     elif pauli_type == 'Z':
         # <Z> = P(|0>) - P(|1>)
-        for i in range(2**qubit_num):
-            prob = abs(amplitude[i])**2
-            if states[i][qubit_idx] == '0':
-                expectation += prob
-            else:
-                expectation -= prob
-    
+        expectation = np.vdot(a_0, a_0).real - np.vdot(a_1, a_1).real
+
+    else:
+        raise TypeError("pauli_type must be 'X', 'Y' or 'Z'")
+
     return expectation
+
+""" 
+Updated on Thursday Dec 03, 2026
+"""
+def register_probabilities(wavefunction, qubits):
+    """probabilities of the 2**k outcomes of measuring only the given qubits (qubits[0] is the most significant bit)"""
+    qubit_num = wavefunction.qubit_num
+    qubits = list(qubits)
+    _check(qubit_num, *qubits)
+    probs = wavefunction.probabilities().reshape([2]*qubit_num)
+    others = tuple(q for q in range(qubit_num) if q not in qubits)
+    marginal = probs.sum(axis=others) if others else probs
+    order = sorted(qubits)
+    marginal = marginal.transpose([order.index(q) for q in qubits])
+    return marginal.reshape(-1)
+
+def measure_register(wavefunction, qubits, n_samples):
+    """measure only the given qubits n_samples times, return (bitstrings, counts)"""
+    probs = np.asarray(register_probabilities(wavefunction, qubits), dtype=np.float64)
+    inds = np.random.choice(len(probs), n_samples, p=probs/np.sum(probs))
+    inds, counts = np.unique(inds, return_counts=True)
+    return basis_states(len(list(qubits)), inds), counts
+
+def pauli_string_expectation(wavefunction, pauli_string):
+    """<psi|P|psi> for a Pauli string such as 'XZIY' (one character per qubit, qubit 0 first)"""
+    amplitude = _amplitude(wavefunction)
+    qubit_num = wavefunction.qubit_num
+    if len(pauli_string) != qubit_num:
+        raise TypeError("The Pauli string must have one character per qubit")
+    psi = amplitude.reshape([2]*qubit_num)
+    flip = tuple(q for q, p in enumerate(pauli_string) if p in 'XY')
+    phi = np.array(np.flip(psi, axis=flip) if flip else psi)    # X and Y flip the bit
+    for q, p in enumerate(pauli_string):
+        if p == 'I' or p == 'X':
+            continue
+        shape = [1]*qubit_num
+        shape[q] = 2
+        if p == 'Z':
+            phi *= np.array([1, -1]).reshape(shape)
+        elif p == 'Y':
+            phi *= np.array([-1j, 1j]).reshape(shape)                # Y = [[0, -i], [i, 0]]
+        else:
+            raise TypeError("Pauli string must only contain I, X, Y, Z")
+    return float(np.vdot(psi, phi).real)

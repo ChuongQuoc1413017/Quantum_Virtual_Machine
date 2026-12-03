@@ -53,17 +53,25 @@ def kolmogorov_complex(dataset):
     return sizes
 
 """
-
 Updated on Saturday Dec 20th, 2025
-
 """
 class PauliZExpectation:
     def __init__(self, wavefunction):
         self.wavefunction = wavefunction
-        self.state = wavefunction.state 
         self.amplitudes = wavefunction.amplitude  
         self.probs = wavefunction.probabilities()  
-        self.n_qubits = len(self.state[0])
+        self.n_qubits = wavefunction.qubit_num
+
+    def _parity_expectation(self, positions):
+        """
+        <Z_i Z_j ...> = P(even number of '1' at positions) - P(odd number)
+        Updated on Thursday Dec 03, 2026: vectorized, no loop over the basis states
+        """
+        probs = self.probs.reshape([2]*self.n_qubits)
+        others = tuple(q for q in range(self.n_qubits) if q not in positions)
+        marginal = probs.sum(axis=others) if others else probs
+        parity = np.indices(marginal.shape).sum(axis=0) % 2
+        return float(np.sum(marginal*(1 - 2*parity)))
         
     def _bit_at_position(self, bitstring, position):
         """
@@ -111,49 +119,19 @@ class PauliZExpectation:
 
     def one_body(self, i):
         self._validate_indices(i)
-        probs_0 = 0.0
-        probs_1 = 0.0
-        for idx, state in enumerate(self.state):
-            if state[i] == '0':
-                probs_0 += self.probs[idx]
-            else:
-                probs_1 += self.probs[idx]
-        return probs_0 - probs_1
-    
+        return self._parity_expectation([i])
+
     def two_body(self, i, j):
         self._validate_indices(i, j)
-        probs_same = 0.0
-        probs_diff = 0.0
-        for idx, state in enumerate(self.state):
-            if state[i] == state[j]:
-                probs_same += self.probs[idx]
-            else:
-                probs_diff += self.probs[idx]
-        return probs_same - probs_diff
+        return self._parity_expectation([i, j])
 
     def three_body(self, i, j, k):
         self._validate_indices(i, j, k)
-        probs_even = 0.0
-        probs_odd = 0.0
-        for idx, state in enumerate(self.state):
-            count = self._count_ones(state, [i, j, k])
-            if count % 2 == 0:  
-                probs_even += self.probs[idx]
-            else:  
-                probs_odd += self.probs[idx]
-        return probs_even - probs_odd
-    
+        return self._parity_expectation([i, j, k])
+
     def four_body(self, i, j, k, l):
         self._validate_indices(i, j, k, l)
-        probs_even = 0.0
-        probs_odd = 0.0
-        for idx, state in enumerate(self.state):
-            count = self._count_ones(state, [i, j, k, l])
-            if count % 2 == 0: 
-                probs_even += self.probs[idx]
-            else: 
-                probs_odd += self.probs[idx]
-        return probs_even - probs_odd
+        return self._parity_expectation([i, j, k, l])
     
 
 class ConnectedCorrelator:
@@ -224,39 +202,24 @@ class ConnectedCorrelator:
     
 """
 Updated on Sunday Dec 21th, 2025
-
 """
 class EntanglementEntropy:
     
     def __init__(self, wavefunction):
         self.wavefunction = wavefunction
-        self.n_qubits = len(wavefunction.state[0])
+        self.n_qubits = wavefunction.qubit_num
     
     def reduced_density_matrix(self, keep_qubits):
-        states = self.wavefunction.state
-        amplitudes = self.wavefunction.amplitude
+        amplitudes = np.asarray(self.wavefunction.amplitude)
         
         if not all(0 <= q < self.n_qubits for q in keep_qubits):
             raise ValueError(f"keep_qubits must be in range [0, {self.n_qubits - 1}]")
         
-        trace_out_qubits = [i for i in range(self.n_qubits) if i not in keep_qubits]
+        # Updated on Thursday Dec 03, 2026: rho_A = psi psi^dagger with psi reshaped as (kept, traced out)
         dim_reduced = 2 ** len(keep_qubits)
-        reduced_rho = np.zeros((dim_reduced, dim_reduced), dtype=complex)
-        
-        for i in range(len(states)):
-            for j in range(len(states)):
-                state_i = states[i]
-                state_j = states[j]
-                
-                traced_match = all(state_i[q] == state_j[q] for q in trace_out_qubits)
-                if not traced_match:
-                    continue
-                
-                reduced_state_i = ''.join([state_i[q] for q in keep_qubits])
-                reduced_state_j = ''.join([state_j[q] for q in keep_qubits])
-                idx_i = int(reduced_state_i, 2)
-                idx_j = int(reduced_state_j, 2)
-                reduced_rho[idx_i, idx_j] += amplitudes[i] * np.conj(amplitudes[j])
+        psi = amplitudes.reshape([2]*self.n_qubits)
+        psi = np.moveaxis(psi, list(keep_qubits), list(range(len(keep_qubits)))).reshape(dim_reduced, -1)
+        reduced_rho = psi @ np.conj(psi).T
         
         return reduced_rho
     

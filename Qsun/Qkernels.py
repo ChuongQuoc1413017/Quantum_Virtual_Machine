@@ -22,18 +22,14 @@ def swap_test(wavefunction_1, wavefunction_2):
     """Return a quantum kernel of two quantum states using the Swap Test"""
     amplitude_1 = wavefunction_1.amplitude
     amplitude_2 = wavefunction_2.amplitude
-    state_1 = wavefunction_1.state
-    state_2 = wavefunction_2.state
-    qubit_num_1 = len(state_1[0])
-    qubit_num_2 = len(state_2[0])
+    qubit_num_1 = wavefunction_1.qubit_num
+    qubit_num_2 = wavefunction_2.qubit_num
     if qubit_num_1 != qubit_num_2:
         raise TypeError('The number of qubits in both states must be equal')
-    states = ["".join(seq) for seq in itertools.product("01", repeat=qubit_num_1+qubit_num_2+1)]
+    # |0> x |psi_1> x |psi_2>: the first half of the vector is the tensor product
     amplitude_vector = np.zeros(2**(qubit_num_1 + qubit_num_2+1), dtype = complex)
-    for i in range(len(state_1)):
-        for j in range(len(state_2)):
-            amplitude_vector[int(state_1[i] + state_2[j], 2)] = amplitude_1[i]*amplitude_2[j]
-    test =  Wavefunction(np.array(states), amplitude_vector)
+    amplitude_vector[:2**(qubit_num_1 + qubit_num_2)] = np.kron(amplitude_1, amplitude_2)
+    test =  Wavefunction(None, amplitude_vector)
     H(test, 0)
     for i in range(qubit_num_1):
         CSWAP(test, 0, i+1, i+qubit_num_1+1)
@@ -167,22 +163,16 @@ Updated on Saturday Dec 6, 2025
 def hadamard_test(wavefunction_1, wavefunction_2):
     amplitude_1 = wavefunction_1.amplitude
     amplitude_2 = wavefunction_2.amplitude
-    state_1 = wavefunction_1.state
-    state_2 = wavefunction_2.state
-    qubit_num_1 = len(state_1[0])
-    qubit_num_2 = len(state_2[0])
+    qubit_num_1 = wavefunction_1.qubit_num
+    qubit_num_2 = wavefunction_2.qubit_num
     if qubit_num_1 != qubit_num_2:
         raise TypeError('The number of qubits in both states must be equal')
     n = qubit_num_1
     total_qubits = 1 + 2*n  
-    states = ["".join(seq) for seq in itertools.product("01", repeat=total_qubits)]
+    # composite state '0' + state_1 + state_2: the first half of the vector
     amplitude_vector = np.zeros(2**total_qubits, dtype=complex)
-    for i in range(len(state_1)):
-        for j in range(len(state_2)):
-            composite_state = '0' + state_1[i] + state_2[j]
-            idx = int(composite_state, 2)
-            amplitude_vector[idx] = amplitude_1[i] * amplitude_2[j]
-    test = Wavefunction(np.array(states), amplitude_vector)
+    amplitude_vector[:2**(2*n)] = np.kron(amplitude_1, amplitude_2)
+    test = Wavefunction(None, amplitude_vector)
     H(test, 0)  
     for i in range(n):
         control_qubit = 0

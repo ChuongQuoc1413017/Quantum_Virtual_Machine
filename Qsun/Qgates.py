@@ -1,4 +1,4 @@
-    # -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 Created on Thu Apr 29 21:26:23 2021
 
@@ -6,469 +6,365 @@ Created on Thu Apr 29 21:26:23 2021
 """
 import numpy as np
 import cmath
+from functools import lru_cache
+
+"""
+
+Updated on Thursday Dec 03, 2026
+
+All gates are vectorized with NumPy and applied in place on the amplitude vector:
+    - no Python loop over the 2**n basis states
+    - no list of bitstrings, no new 2**n array per gate
+Qubit 0 is the most significant bit (same convention as before).
+"""
+def _amplitude(wavefunction):
+    """return the amplitude as a contiguous complex array (stored back in the wavefunction)"""
+    amplitude = wavefunction.amplitude
+    if not (isinstance(amplitude, np.ndarray) and np.iscomplexobj(amplitude) and amplitude.flags.c_contiguous):
+        amplitude = np.ascontiguousarray(amplitude, dtype = complex)
+        wavefunction.amplitude = amplitude
+    return amplitude
+
+def _check(qubit_num, *qubits):
+    """check that qubit indices are in range"""
+    for q in qubits:
+        if q >= qubit_num or q < 0:
+            raise TypeError("Index is out of range")
+
+def _split(amplitude, qubit_num, qubits, shape_only=False):
+    """reshape the amplitude (view, no copy) so that every qubit in qubits has its own axis of size 2,
+    return the view and a dict {qubit: axis}"""
+    sorted_qubits = sorted(qubits)
+    shape = []
+    axis = {}
+    previous = -1
+    for q in sorted_qubits:
+        shape.append(2**(q - previous - 1))
+        axis[q] = len(shape)
+        shape.append(2)
+        previous = q
+    shape.append(2**(qubit_num - previous - 1))
+    if shape_only:
+        return shape, axis
+    return amplitude.reshape(shape), axis
+
+def _slice(view, axis, values):
+    """sub-array (view) where qubit q has the value values[q]"""
+    index = [slice(None)]*view.ndim
+    for q, v in values.items():
+        index[axis[q]] = v
+    return view[tuple(index)]
+
+def _blocks(shape, block_size=2**16):
+    """split an array shape into blocks of about block_size elements (along its longest axis),
+    so the temporary arrays stay small (cache friendly, no extra 2**n memory)"""
+    axis = int(np.argmax(shape))
+    rest = int(np.prod(shape)) // shape[axis]
+    step = max(1, block_size // max(rest, 1))
+    for start in range(0, shape[axis], step):
+        index = [slice(None)]*len(shape)
+        index[axis] = slice(start, start + step)
+        yield tuple(index)
+
+@lru_cache(maxsize=4096)
+def _plan(qubit_num, target, controls):
+    """shape of the view and indices of |target=0>, |target=1> (cached, small circuits are called many times)"""
+    controls = dict(controls)
+    _check(qubit_num, target, *controls.keys())
+    shape, axis = _split(None, qubit_num, [target] + list(controls.keys()), shape_only=True)
+    index = []
+    for value in [0, 1]:
+        i = [slice(None)]*len(shape)
+        for q, v in {**controls, target: value}.items():
+            i[axis[q]] = v
+        index.append(tuple(i))
+    blocks = list(_blocks(tuple(shape[k] for k in range(len(shape)) if index[0][k] == slice(None))))
+    return tuple(shape), index[0], index[1], blocks
+
+def _apply(wavefunction, target, matrix, controls={}):
+    """apply a 2x2 matrix on the target qubit when every control qubit has its given value"""
+    amplitude = _amplitude(wavefunction)
+    shape, index_0, index_1, blocks = _plan(wavefunction.qubit_num, target, tuple(controls.items()))
+    view = amplitude.reshape(shape)
+    a_0 = view[index_0]
+    a_1 = view[index_1]
+    (m00, m01), (m10, m11) = matrix
+    if m01 == 0 and m10 == 0:
+        # diagonal gate
+        if m00 != 1:
+            a_0 *= m00
+        if m11 != 1:
+            a_1 *= m11
+        return
+    for block in blocks:
+        b_0 = a_0[block]
+        b_1 = a_1[block]
+        temp = b_0.copy()
+        if m00 == 0 and m11 == 0:
+            # anti-diagonal gate (X, Y)
+            b_0[...] = b_1
+            b_1[...] = temp
+            if m01 != 1:
+                b_0 *= m01
+            if m10 != 1:
+                b_1 *= m10
+        else:
+            b_0 *= m00
+            b_0 += m01*b_1
+            b_1 *= m11
+            b_1 += m10*temp
+
+def _swap(wavefunction, target_1, target_2, phase=1, controls={}):
+    """exchange |..0..1..> and |..1..0..> (multiplied by phase) when every control has its value"""
+    amplitude = _amplitude(wavefunction)
+    qubit_num = wavefunction.qubit_num
+    _check(qubit_num, target_1, target_2, *controls.keys())
+    view, axis = _split(amplitude, qubit_num, [target_1, target_2] + list(controls.keys()))
+    a_01 = _slice(view, axis, {**controls, target_1: 0, target_2: 1})
+    a_10 = _slice(view, axis, {**controls, target_1: 1, target_2: 0})
+    for block in _blocks(a_01.shape):
+        temp = a_01[block].copy()
+        a_01[block] = a_10[block]
+        a_10[block] = temp
+    if phase != 1:
+        a_01 *= phase
+        a_10 *= phase
 
 def H(wavefunction, n):
     """Hadamard gate"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    cut = 2**(qubit_num-n-1)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][n] == '0':
-            new_amplitude[i] += amplitude[i]/2**0.5
-            new_amplitude[i+cut] += amplitude[i]/2**0.5
-        else:
-            new_amplitude[i] -= amplitude[i]/2**0.5
-            new_amplitude[i-cut] += amplitude[i]/2**0.5  
-    wavefunction.amplitude = new_amplitude
+    _apply(wavefunction, n, [[2**-0.5, 2**-0.5], [2**-0.5, -2**-0.5]])
     (wavefunction.visual).append([n, 'H'])
-    
+
 def X(wavefunction, n):
     """Pauli-X"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    cut = 2**(qubit_num-n-1)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][n] == '0':
-            new_amplitude[i+cut] += amplitude[i]
-        else:
-            new_amplitude[i-cut] += amplitude[i]  
-    wavefunction.amplitude = new_amplitude
+    _apply(wavefunction, n, [[0, 1], [1, 0]])
     (wavefunction.visual).append([n, 'X'])
-    
+
 def Y(wavefunction, n):
     """Pauli-Y"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    cut = 2**(qubit_num-n-1)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][n] == '0':
-            new_amplitude[i+cut] += 1.0j*amplitude[i]
-        else:
-            new_amplitude[i-cut] -= 1.0j*amplitude[i]  
-    wavefunction.amplitude = new_amplitude
+    _apply(wavefunction, n, [[0, -1j], [1j, 0]])
     (wavefunction.visual).append([n, 'Y'])
-    
+
 def Z(wavefunction, n):
     """Pauli-Z"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][n] == '0':
-            new_amplitude[i] += amplitude[i]
-        else:
-            new_amplitude[i] -= amplitude[i]  
-    wavefunction.amplitude = new_amplitude
+    _apply(wavefunction, n, [[1, 0], [0, -1]])
     (wavefunction.visual).append([n, 'Z'])
-    
+
 def RX(wavefunction, n, phi=0):
     """Rotation around X-axis gate"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    cut = 2**(qubit_num-n-1)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][n] == '0':
-            new_amplitude[i] += cmath.cos(phi/2)*amplitude[i]
-            new_amplitude[i+cut] -= 1j*cmath.sin(phi/2)*amplitude[i]
-        else:
-            new_amplitude[i] += cmath.cos(phi/2)*amplitude[i]
-            new_amplitude[i-cut] -= 1j*cmath.sin(phi/2)*amplitude[i] 
-    wavefunction.amplitude = new_amplitude
+    c, s = cmath.cos(phi/2), cmath.sin(phi/2)
+    _apply(wavefunction, n, [[c, -1j*s], [-1j*s, c]])
     (wavefunction.visual).append([n, 'RX', '0'])
-    
+
 def RY(wavefunction, n, phi=0):
     """Rotation around Y-axis gate"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    cut = 2**(qubit_num-n-1)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][n] == '0':
-            new_amplitude[i] += cmath.cos(phi/2)*amplitude[i]
-            new_amplitude[i+cut] += cmath.sin(phi/2)*amplitude[i]
-        else:
-            new_amplitude[i] += cmath.cos(phi/2)*amplitude[i]
-            new_amplitude[i-cut] -= cmath.sin(phi/2)*amplitude[i] 
-    wavefunction.amplitude = new_amplitude
+    c, s = cmath.cos(phi/2), cmath.sin(phi/2)
+    _apply(wavefunction, n, [[c, -s], [s, c]])
     (wavefunction.visual).append([n, 'RY', '0'])
-    
+
 def RZ(wavefunction, n, phi=0):
     """Rotation around Z-axis gate"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][n] == '0':
-            new_amplitude[i] += cmath.exp(-1j*phi/2)*amplitude[i]
-        else:
-            new_amplitude[i] += cmath.exp(1j*phi/2)*amplitude[i]  
-    wavefunction.amplitude = new_amplitude
+    _apply(wavefunction, n, [[cmath.exp(-1j*phi/2), 0], [0, cmath.exp(1j*phi/2)]])
     (wavefunction.visual).append([n, 'RZ', '0'])
-""" 
+"""
 
 Updated on Tuesday Oct 14, 2025
 
 """
-def CRX(wavefunction, control, target, phi=0):
-    """ Controlled RX gate - implements controlled rotation around X-axis."""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype=complex)
-    cut = 2**(qubit_num-target-1)
-    if control >= qubit_num or control < 0 or target >= qubit_num or target < 0:
-        raise TypeError("Index is out of range.")
+def _distinct(control, target):
     if control == target:
         raise TypeError("Control qubit and target qubit must be distinct.")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][control] == '1':
-            if states[i][target] == '0':
-                new_amplitude[i] += cmath.cos(phi/2)*amplitude[i]
-                new_amplitude[i+cut] -= 1j*cmath.sin(phi/2)*amplitude[i]
-            else:
-                new_amplitude[i] += cmath.cos(phi/2)*amplitude[i]
-                new_amplitude[i-cut] -= 1j*cmath.sin(phi/2)*amplitude[i]
-        else:
-            new_amplitude[i] = amplitude[i]
-    wavefunction.amplitude = new_amplitude
+
+def CRX(wavefunction, control, target, phi=0):
+    """ Controlled RX gate - implements controlled rotation around X-axis."""
+    _distinct(control, target)
+    c, s = cmath.cos(phi/2), cmath.sin(phi/2)
+    _apply(wavefunction, target, [[c, -1j*s], [-1j*s, c]], {control: 1})
     (wavefunction.visual).append([control, target, 'CRX', '0'])
 
 def CRY(wavefunction, control, target, phi=0):
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype=complex)
-    cut = 2**(qubit_num-target-1)
-    if control >= qubit_num or control < 0 or target >= qubit_num or target < 0:
-        raise TypeError("Index is out of range.")
-    if control == target:
-        raise TypeError("Control qubit and target qubit must be distinct.")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][control] == '1':
-            if states[i][target] == '0':
-                new_amplitude[i] += cmath.cos(phi/2)*amplitude[i]
-                new_amplitude[i+cut] += cmath.sin(phi/2)*amplitude[i]
-            else:
-                new_amplitude[i] += cmath.cos(phi/2)*amplitude[i]
-                new_amplitude[i-cut] -= cmath.sin(phi/2)*amplitude[i]
-        else:
-            new_amplitude[i] = amplitude[i]
-
-    wavefunction.amplitude = new_amplitude
+    """ Controlled RY gate - implements controlled rotation around Y-axis."""
+    _distinct(control, target)
+    c, s = cmath.cos(phi/2), cmath.sin(phi/2)
+    _apply(wavefunction, target, [[c, -s], [s, c]], {control: 1})
     (wavefunction.visual).append([control, target, 'CRY', '0'])
 
 def CRZ(wavefunction, control, target, phi=0):
     """Controlled RZ gate - implements controlled rotation around Z-axis"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype=complex)
-    if control >= qubit_num or control < 0 or target >= qubit_num or target < 0:
-        raise TypeError("Index is out of range")
-    if control == target:
-        raise TypeError("Control qubit and target qubit must be distinct")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][control] == '1':
-            # Apply RZ rotation on target qubit
-            if states[i][target] == '0':
-                new_amplitude[i] += cmath.exp(-1j*phi/2) * amplitude[i]
-            else:
-                new_amplitude[i] += cmath.exp(1j*phi/2) * amplitude[i]
-        else:
-            new_amplitude[i] = amplitude[i]
-    wavefunction.amplitude = new_amplitude
+    _distinct(control, target)
+    _apply(wavefunction, target, [[cmath.exp(-1j*phi/2), 0], [0, cmath.exp(1j*phi/2)]], {control: 1})
     (wavefunction.visual).append([control, target, 'CRZ', '0'])
 
 def Phase(wavefunction, n, phi=0):
     """PHASE gate"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][n] == '0':
-            new_amplitude[i] += amplitude[i]
-        else:
-            new_amplitude[i] += cmath.exp(1j*phi)*amplitude[i]  
-    wavefunction.amplitude = new_amplitude
+    _apply(wavefunction, n, [[1, 0], [0, cmath.exp(1j*phi)]])
     (wavefunction.visual).append([n, 'P'])
 #     (wavefunction.visual).append([n, 'P', phi])
-    
+
 def S(wavefunction, n):
     """Phase(pi/2)"""
     Phase(wavefunction, n , cmath.pi/2)
     (wavefunction.visual).append([n, 'S'])
-    
+
 def T(wavefunction, n):
     """Phase(pi/4)"""
     Phase(wavefunction, n , cmath.pi/4)
     (wavefunction.visual).append([n, 'T'])
-    
+
 def Xsquare(wavefunction, n):
     """a square root of the NOT gate."""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    cut = 2**(qubit_num-n-1)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        new_amplitude[i] += (1+1j)*amplitude[i]/2
-        if states[i][n] == '0':
-            new_amplitude[i+cut] += (1-1j)*amplitude[i]/2
-        else:
-            new_amplitude[i-cut] += (1-1j)*amplitude[i]/2  
-    wavefunction.amplitude = new_amplitude
+    _apply(wavefunction, n, [[(1+1j)/2, (1-1j)/2], [(1-1j)/2, (1+1j)/2]])
     (wavefunction.visual).append([n, 'XS'])
-    
+
 def CNOT(wavefunction, control, target):
     """Flip target if control is |1>"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    if control < target or control > target:
-        cut = 2**(qubit_num-target-1)
-    else:
-        raise TypeError("Control qubit and target qubit must be distinct")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][control] == '1':
-            if states[i][target] == '0':
-                new_amplitude[i+cut] += amplitude[i]
-            else:
-                new_amplitude[i-cut] += amplitude[i]
-        else:
-            new_amplitude[i] = amplitude[i]
-    wavefunction.amplitude = new_amplitude
+    _distinct(control, target)
+    _apply(wavefunction, target, [[0, 1], [1, 0]], {control: 1})
     (wavefunction.visual).append([control, target, 'CX'])
-    
+
 def CPhase(wavefunction, control, target, phi=0):
     """Controlled PHASE gate"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    if control == target:
-        raise TypeError("Control qubit and target qubit must be distinct")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][control] == '1':
-            if states[i][target] == '0':
-                new_amplitude[i] += amplitude[i]
-            else:
-                new_amplitude[i] += cmath.exp(1j*phi)*amplitude[i] 
-        else:
-            new_amplitude[i] = amplitude[i]
-    wavefunction.amplitude = new_amplitude
+    _distinct(control, target)
+    _apply(wavefunction, target, [[1, 0], [0, cmath.exp(1j*phi)]], {control: 1})
     (wavefunction.visual).append([control, target, 'CP', '0'])
-    
+
 def CCNOT(wavefunction, control_1, control_2, target):
     """CCNOT - double-controlled-X"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    cut = 2**(qubit_num-target-1)
     if control_1 == target or control_2 == target or control_1 == control_2:
         raise TypeError("Control qubit and target qubit must be distinct")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][control_1] == '1' and states[i][control_2] == '1':
-            if states[i][target] == '0':
-                new_amplitude[i+cut] += amplitude[i]
-            else:
-                new_amplitude[i-cut] += amplitude[i]
-        else:
-            new_amplitude[i] = amplitude[i]
-    wavefunction.amplitude = new_amplitude
+    _apply(wavefunction, target, [[0, 1], [1, 0]], {control_1: 1, control_2: 1})
     (wavefunction.visual).append([control_1, control_2, target, 'CCX'])
-    
+
 def OR(wavefunction, control_1, control_2, target):
-    """CCNOT - double-controlled-X"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    cut = 2**(qubit_num-target-1)
+    """flip target if control_1 OR control_2 is |1>"""
     if control_1 == target or control_2 == target or control_1 == control_2:
         raise TypeError("Control qubit and target qubit must be distinct")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][control_1] == '1' or states[i][control_2] == '1':
-            if states[i][target] == '0':
-                new_amplitude[i+cut] += amplitude[i]
-            else:
-                new_amplitude[i-cut] += amplitude[i]
-        else:
-            new_amplitude[i] = amplitude[i]
-    wavefunction.amplitude = new_amplitude
-    
+    for value_1, value_2 in [(0, 1), (1, 0), (1, 1)]:
+        _apply(wavefunction, target, [[0, 1], [1, 0]], {control_1: value_1, control_2: value_2})
+
 def SWAP(wavefunction, target_1, target_2):
     """Swap gate"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    minimum = target_2 ^ ((target_1 ^ target_2) & -(target_1 < target_2))
-    maximum = target_1 ^ ((target_1 ^ target_2) & -(target_1 < target_2)) 
-    cut = 2**(qubit_num-minimum-1) - 2**(qubit_num-maximum-1)
     if target_1 == target_2:
         raise TypeError("Target qubits must be distinct")
-    for i in range(2**qubit_num):
-        if states[i][target_1] != states[i][target_2]:
-            if int(states[i][maximum]) > int(states[i][minimum]):
-#                 print(states[i], 'to', states[i+cut])
-                new_amplitude[i+cut] += amplitude[i]                              
-            else:
-#                 print(states[i], 'to', states[i-cut])
-                new_amplitude[i-cut] += amplitude[i]
-        else:
-#                 print(states[i], 'to', states[i])
-            new_amplitude[i] = amplitude[i]
-    wavefunction.amplitude = new_amplitude
+    _swap(wavefunction, target_1, target_2)
     (wavefunction.visual).append([target_1, target_2, 'SWAP'])
 
 def CSWAP(wavefunction, control, target_1, target_2):
     """CSwap gate"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    minimum = target_2 ^ ((target_1 ^ target_2) & -(target_1 < target_2))
-    maximum = target_1 ^ ((target_1 ^ target_2) & -(target_1 < target_2)) 
-    cut = 2**(qubit_num-minimum-1) - 2**(qubit_num-maximum-1)
     if control == target_1 or control == target_2 or target_1 == target_2:
         raise TypeError("Control qubit and target qubit must be distinct")
-    for i in range(2**qubit_num):
-        if states[i][control] == '1':
-            if states[i][target_1] != states[i][target_2]:
-                if int(states[i][maximum]) > int(states[i][minimum]):
-    #                 print(states[i], 'to', states[i+cut])
-                    new_amplitude[i+cut] += amplitude[i]                              
-                else:
-    #                 print(states[i], 'to', states[i-cut])
-                    new_amplitude[i-cut] += amplitude[i]
-            else:
-    #                 print(states[i], 'to', states[i])
-                new_amplitude[i] = amplitude[i]
-        else:
-            new_amplitude[i] = amplitude[i]
-    wavefunction.amplitude = new_amplitude
+    _swap(wavefunction, target_1, target_2, controls = {control: 1})
     (wavefunction.visual).append([target_1, target_2, control, 'CSWAP'])
-""" 
+"""
 
 Updated on Sunday Dec 07, 2025
 
 """
 
 def ISWAP(wavefunction, target_1, target_2):
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype=complex)
+    """iSWAP gate"""
     if target_1 == target_2:
         raise TypeError("Target qubits must be distinct")
-    minimum = target_2 ^ ((target_1 ^ target_2) & -(target_1 < target_2))
-    maximum = target_1 ^ ((target_1 ^ target_2) & -(target_1 < target_2))
-    cut = 2**(qubit_num-minimum-1) - 2**(qubit_num-maximum-1)
-    dim = 2**qubit_num
-    for i in range(dim):
-        if states[i][target_1] == states[i][target_2]:
-            new_amplitude[i] += amplitude[i]
-        else:
-            if int(states[i][maximum]) > int(states[i][minimum]):
-                j = i + cut
-            else:
-                j = i - cut
-            new_amplitude[j] += 1j * amplitude[i]
-    wavefunction.amplitude = new_amplitude
+    _swap(wavefunction, target_1, target_2, phase = 1j)
     (wavefunction.visual).append([target_1, target_2, 'ISWAP'])
 
 def SISWAP(wavefunction, target_1, target_2):
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype=complex)
+    """square root of iSWAP gate"""
     if target_1 == target_2:
         raise TypeError("Target qubits must be distinct")
-    minimum = target_2 ^ ((target_1 ^ target_2) & -(target_1 < target_2))
-    maximum = target_1 ^ ((target_1 ^ target_2) & -(target_1 < target_2))
-    cut = 2**(qubit_num-minimum-1) - 2**(qubit_num-maximum-1)
-    dim = 2**qubit_num
-    processed = np.zeros(dim, dtype=bool)  
+    amplitude = _amplitude(wavefunction)
+    qubit_num = wavefunction.qubit_num
+    _check(qubit_num, target_1, target_2)
+    view, axis = _split(amplitude, qubit_num, [target_1, target_2])
+    a = _slice(view, axis, {target_1: 0, target_2: 1})
+    b = _slice(view, axis, {target_1: 1, target_2: 0})
     c = 1.0 / np.sqrt(2.0)
-    for i in range(dim):
-        if processed[i]:
-            continue
-        b1 = states[i][target_1]
-        b2 = states[i][target_2]
-        if b1 == b2:
-            new_amplitude[i] = amplitude[i]
-            processed[i] = True
-        else:
-            if int(states[i][maximum]) > int(states[i][minimum]):
-                j = i + cut
-            else:
-                j = i - cut
-            a = amplitude[i]
-            b = amplitude[j]
-            new_amplitude[i] = c * a + 1j * c * b
-            new_amplitude[j] = 1j * c * a + c * b
-            processed[i] = True
-            processed[j] = True
-    wavefunction.amplitude = new_amplitude
+    for block in _blocks(a.shape):
+        b_a = a[block]
+        b_b = b[block]
+        temp = b_a.copy()
+        b_a *= c
+        b_a += 1j*c*b_b
+        b_b *= c
+        b_b += 1j*c*temp
     (wavefunction.visual).append([target_1, target_2, 'SISWAP'])
 
 def E(wavefunction, p, n):
     """Quantum depolarizing channel"""
-    states = wavefunction.state
-    amplitude = wavefunction.amplitude
-    qubit_num = len(states[0])
-    new_amplitude = np.zeros(2**qubit_num, dtype = complex)
-    cut = 2**(qubit_num-n-1)
-    if n >= qubit_num or n < 0:
-        raise TypeError("Index is out of range")
-    for i in np.nonzero(amplitude)[0]:
-        if states[i][n] == '0':
-            new_amplitude[i+cut] += (p/2)*abs(amplitude[i])**2
-            new_amplitude[i] += (1-p/2)*abs(amplitude[i])**2
-        else:
-            new_amplitude[i-cut] += (p/2)*abs(amplitude[i])**2
-            new_amplitude[i] += (1-p/2)*abs(amplitude[i])**2
-    #     wavefunction.wave.iloc[0, :] = np.sqrt(new_amplitude)
-    for i in range(2**qubit_num):
-        if amplitude[i] < 0:
-            new_amplitude[i] = - np.sqrt(new_amplitude[i])
-        else:
-            new_amplitude[i] = np.sqrt(new_amplitude[i])
+    amplitude = _amplitude(wavefunction)
+    qubit_num = wavefunction.qubit_num
+    _check(qubit_num, n)
+    view, axis = _split(amplitude, qubit_num, [n])
+    prob = np.abs(view)**2
+    new_amplitude = (1-p/2)*prob + (p/2)*prob[:, ::-1, :]
+    new_amplitude = np.sqrt(new_amplitude).astype(amplitude.dtype).reshape(-1)
+    # same sign convention as before: negative if real < 0 (or real == 0 and imag < 0)
+    negative = (amplitude.real < 0) | ((amplitude.real == 0) & (amplitude.imag < 0))
+    new_amplitude[negative] *= -1
     wavefunction.amplitude = new_amplitude
 
 def E_all(wavefunction, p_noise, qubit_num):
     if p_noise > 0:
         for i in range(qubit_num):
             E(wavefunction, p_noise, i)
+""" 
+
+Updated on Thursday Dec 03, 2026: general gates used by Qsun.Qalgorithms
+
+"""
+def _register(wavefunction, targets, controls):
+    """view of the amplitude where every control is |1>, with the target qubits moved to the first axes"""
+    amplitude = _amplitude(wavefunction)
+    qubit_num = wavefunction.qubit_num
+    targets, controls = list(targets), list(controls)
+    _check(qubit_num, *targets, *controls)
+    if len(set(targets + controls)) != len(targets) + len(controls):
+        raise TypeError("Control qubit and target qubit must be distinct")
+    psi = amplitude.reshape([2]*qubit_num)
+    index = [slice(None)]*qubit_num
+    for c in controls:
+        index[c] = 1
+    sub = psi[tuple(index)]
+    axes = [t - sum(c < t for c in controls) for t in targets]
+    return np.moveaxis(sub, axes, list(range(len(targets))))
+
+def Unitary(wavefunction, targets, matrix, controls=[]):
+    """apply a 2**k x 2**k unitary matrix on the k target qubits (targets[0] is the most significant bit),
+    only on the basis states where every control qubit is |1>"""
+    targets = list(targets)
+    matrix = np.asarray(matrix)
+    if matrix.shape != (2**len(targets), 2**len(targets)):
+        raise TypeError("The matrix must have the shape (2**len(targets), 2**len(targets))")
+    sub = _register(wavefunction, targets, controls)
+    k = len(targets)
+    new = np.tensordot(matrix.reshape([2]*(2*k)), sub, axes=(list(range(k, 2*k)), list(range(k))))
+    sub[...] = new
+    (wavefunction.visual).append(list(controls) + targets + ['U'])
+
+def CUnitary(wavefunction, control, targets, matrix):
+    """Controlled unitary gate"""
+    Unitary(wavefunction, targets, matrix, controls=[control])
+
+def Permutation(wavefunction, targets, permutation, controls=[]):
+    """|y> -> |permutation[y]> on the target register (targets[0] is the most significant bit),
+    only on the basis states where every control qubit is |1>. Cheaper than Unitary for classical functions"""
+    targets = list(targets)
+    permutation = np.asarray(permutation, dtype=np.int64)
+    if len(permutation) != 2**len(targets) or not np.array_equal(np.sort(permutation), np.arange(2**len(targets))):
+        raise TypeError("permutation must be a permutation of range(2**len(targets))")
+    sub = _register(wavefunction, targets, controls)
+    flat = sub.reshape(2**len(targets), -1)
+    new = np.empty_like(flat)
+    new[permutation] = flat
+    sub[...] = new.reshape(sub.shape)
+    (wavefunction.visual).append(list(controls) + targets + ['U'])
+
+def Diagonal(wavefunction, diagonal):
+    """multiply each amplitude by the given phase: |x> -> diagonal[x]|x>
+    (e.g. diagonal = exp(-i*gamma*C(x)) for a cost function C, as in QAOA)"""
+    amplitude = _amplitude(wavefunction)
+    diagonal = np.asarray(diagonal)
+    if diagonal.shape != amplitude.shape:
+        raise TypeError("The diagonal must have the same length as the amplitude vector")
+    amplitude *= diagonal
+    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['D'])

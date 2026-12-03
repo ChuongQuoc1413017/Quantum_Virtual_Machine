@@ -1,7 +1,253 @@
-# Quantum_Simulation_Using_NumPy array
-Simulation of Quantum Computer using Python
+# Qsun 2.0: Quantum Virtual Machine using NumPy
 
-**DOI**: https://doi.org/10.1088/2632-2153/ac5997
+**Qsun** is an open-source quantum virtual machine written in Python. It simulates a quantum computer through its wavefunction (state vector) and provides native tools for variational quantum algorithms, quantum machine learning and textbook quantum algorithms.
+
+**Version**: 2.0.0  **DOI**: https://doi.org/10.1088/2632-2153/ac5997
+
+## What's new in Qsun 2.0
+- **Up to ~100× faster.** Every gate is a vectorized NumPy operation applied **in place**. Gates no longer loop over the 2ⁿ basis states in Python.
+- **More qubits.** The list of 2ⁿ basis bitstrings is no longer stored, so the only big object is the state vector. Qsun 2.0 simulates about **28 qubits** on a 16 GB laptop (29 with `complex64`). Qsun 1.x ran out of memory at about 25 qubits.
+- **Three new sub-packages:**
+  - `Qsun.Qalgorithms`: QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo
+  - `Qsun.Qoptimization`: VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing and the Quantum Walk Optimization Algorithm
+  - `Qsun.Qml`: quantum kernels, QSVM, QNN, Quantum PCA and quantum reservoir computing
+- **General gates.** `Unitary` and `CUnitary` apply any matrix to any set of qubits. `Permutation` applies classical reversible functions, and `Diagonal` applies a phase to every basis state.
+- **New measurements.** `register_probabilities` and `measure_register` measure only some of the qubits, and `pauli_string_expectation` gives ⟨P⟩ for any Pauli string such as `'XZIY'`.
+- **Faster analysis tools.** `Qdata` (n-body correlators, reduced density matrices) and `Qkernels` (swap and Hadamard tests) are vectorized too.
+- **Same results.** All 1.x functions keep their names and arguments and return the same results (up to about 1e-15).
+
+## Features
+- **Only one dependency:** NumPy.
+- **Gates:** `H, X, Y, Z, S, T, Xsquare, RX, RY, RZ, Phase, CNOT, CCNOT, OR, CRX, CRY, CRZ, CPhase, SWAP, CSWAP, ISWAP, SISWAP, Unitary, CUnitary, Permutation, Diagonal`.
+- **Noise:** depolarizing channel `E`, `E_all`.
+- **Measurement:** `measure_all`, `measure_one`, `collapse_one`, `measure_register`, `register_probabilities`, `pauli_expectation` (⟨X⟩, ⟨Y⟩, ⟨Z⟩) and `pauli_string_expectation`.
+- **Quantum machine learning:** data encodings, quantum kernels, and parameter-shift gradients built from Pauli expectations.
+- **Many-body analysis:** Pauli-Z correlators, connected correlators and entanglement entropy.
+- **Quantum algorithms:** QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo.
+- **Quantum optimization:** VQE, QAOA, QUBO problems, Grover Adaptive Search, quantum annealing and QWOA.
+- **Quantum machine learning:** QSVM, QNN, quantum kernel ridge regression, Quantum PCA and quantum reservoir computing.
+- **Quantum walks:** 1D and 2D, with Hadamard and Grover coins.
+
+## Package structure
+| Module | Content |
+|---|---|
+| `Qsun/Qwave.py` | `Wavefunction` class: amplitudes, probabilities, bra-ket printing, circuit drawing |
+| `Qsun/Qcircuit.py` | `Qubit(n)` creates \|0...0⟩; `Walk_Qubit` creates the initial state for quantum walks |
+| `Qsun/Qgates.py` | Quantum gates, general unitaries and noise channels |
+| `Qsun/Qmeas.py` | Measurement and expectation values |
+| `Qsun/Qencodes.py` | Data encodings (amplitude, qubit, dense, ZZFeatureMap, Chebyshev, ...) |
+| `Qsun/Qkernels.py` | State overlap, swap test, Hadamard test, projected quantum kernel |
+| `Qsun/Qdata.py` | Pauli-Z n-body expectations, connected correlators, entanglement entropy |
+| `Qsun/qcit_gate_walk.py` | 1D/2D quantum walks with Hadamard and Grover coins |
+| `Qsun/Qalgorithms/` | **New in 2.0:** well-known quantum algorithms |
+| `Qsun/Qoptimization/` | **New in 2.0:** quantum optimization algorithms |
+| `Qsun/Qml/` | **New in 2.0:** quantum machine learning algorithms |
+| `examples/` | Jupyter notebooks with step-by-step examples |
+
+## Installation
+```bash
+git clone https://github.com/ChuongQuoc1413017/Quantum_Virtual_Machine.git
+```
+```bash
+pip install numpy
+```
+Then run your scripts from the repository folder, or add that folder to your `PYTHONPATH`. To check the version:
+```python
+import Qsun
+print(Qsun.__version__)     # 2.0.0
+```
+
+## Quick start
+```python
+import numpy as np
+from Qsun.Qcircuit import Qubit
+from Qsun.Qgates import H, CNOT, RY
+from Qsun.Qmeas import measure_all, pauli_expectation
+
+# Bell state (|00> + |11>)/sqrt(2)
+circuit = Qubit(2)
+H(circuit, 0)
+CNOT(circuit, 0, 1)
+
+print(circuit.print_state())             # amplitudes in bra-ket notation
+print(circuit.probabilities())           # [0.5, 0, 0, 0.5]
+print(measure_all(circuit, 1000))        # (array(['00', '11']), counts)
+print(pauli_expectation(circuit, 0, 'Z'))
+circuit.visual_circuit()                 # draw the circuit
+```
+
+### Large circuits
+```python
+circuit = Qubit(26)                      # 2**26 amplitudes, about 1 GB
+for q in range(26):
+    H(circuit, q)
+    RY(circuit, q, 0.3)
+for q in range(25):
+    CNOT(circuit, q, q + 1)
+print(pauli_expectation(circuit, 0, 'Z'))
+
+circuit = Qubit(28, dtype=np.complex64)  # single precision: half the memory
+```
+
+### General gates
+```python
+from Qsun.Qgates import Unitary, CUnitary
+
+circuit = Qubit(4)
+U = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])   # any 4x4 unitary
+Unitary(circuit, [1, 3], U)              # on qubits 1 and 3 (qubit 1 = most significant)
+CUnitary(circuit, 0, [2, 3], U)          # controlled by qubit 0
+```
+
+## Quantum algorithms (`Qsun.Qalgorithms`)
+| Module | Functions | Algorithm |
+|---|---|---|
+| `Qfourier` | `QFT`, `IQFT` | Quantum Fourier Transform on all qubits or on a sub-register |
+| `Qphase_estimation` | `QPE`, `estimate_phase` | Quantum Phase Estimation of any unitary matrix |
+| `Qgrover` | `grover`, `grover_search`, `phase_oracle`, `diffusion`, `optimal_iterations` | Grover search with one or many marked items |
+| `Qoracles` | `deutsch_jozsa`, `bernstein_vazirani`, `function_oracle` | One-query oracle algorithms |
+| `Qshor` | `shor`, `order_finding`, `order_finding_circuit`, `modular_multiplication` | Shor factoring (quantum order finding + continued fractions) |
+| `Qmonte_carlo` | `amplitude_estimation`, `monte_carlo_expectation` | Quantum Monte Carlo: E[f] with amplitude estimation, a quadratic speed-up over classical sampling |
+
+```python
+from Qsun.Qalgorithms import QFT, estimate_phase, grover_search, deutsch_jozsa, bernstein_vazirani, shor
+
+# QFT on qubits 0..3 of a 5-qubit circuit
+circuit = Qubit(5)
+QFT(circuit, [0, 1, 2, 3])
+
+# Phase estimation: U = diag(1, e^{2 pi i 5/16}), eigenstate |1>, 4 counting qubits
+phase, probs = estimate_phase(np.diag([1, np.exp(2j*np.pi*5/16)]), [0, 1], n_count=4)
+print(phase)                                     # 0.3125
+
+# Grover: find '10110011' among 2**8 items
+states, counts, success = grover_search(8, ['10110011'])
+print(states[np.argmax(counts)], success)        # 10110011 0.9999...
+
+# Deutsch-Jozsa and Bernstein-Vazirani
+print(deutsch_jozsa(6, lambda x: bin(x).count('1') % 2)[0])   # balanced
+print(bernstein_vazirani('1011001')[0])                      # 1011001
+
+# Shor: factor 21 (15 qubits: 10 counting + 5 work)
+print(shor(21, seed=1))                          # (3, 7)
+
+# Quantum Monte Carlo: E[f(x)] for x ~ discretized Gaussian on 16 points, f in [0, 1]
+from Qsun.Qalgorithms import monte_carlo_expectation
+x = np.linspace(-3, 3, 16)
+estimate, probs, _ = monte_carlo_expectation(np.exp(-x**2/2), (x + 3)/6, n_count=8)
+print(estimate)                                  # ~0.5 (exact 0.5)
+```
+
+Conventions:
+- `QFT|x> = 2^{-m/2} Σ_y e^{2πixy/2^m}|y>`, which equals `sqrt(2**m) * np.fft.ifft`.
+- In `QPE` and Shor, the counting register is qubits `0..n_count-1`, and the target/work register is the last qubits.
+- Shor's quantum part needs `3·⌈log2 N⌉` qubits. For example, order finding for N = 143 uses 24 qubits and takes about 4 s.
+
+## Quantum optimization (`Qsun.Qoptimization`)
+| Module | Main functions / classes | Content |
+|---|---|---|
+| `Qhamiltonian` | `expectation`, `ground_state`, `diagonal`, `transverse_field_ising`, `heisenberg`, `ising_hamiltonian` | Hamiltonians as lists of Pauli terms `[(coefficient, 'XZI'), ...]` |
+| `Qoptimizers` | `parameter_shift_gradient`, `finite_difference_gradient`, `adam`, `gradient_descent`, `spsa` | Gradients and classical optimizers |
+| `Qvqe` | `VQE`, `hardware_efficient_ansatz` | Variational Quantum Eigensolver |
+| `Qqubo` | `qubo_diagonal`, `qubo_to_ising`, `maxcut_qubo`, `number_partitioning_qubo`, `brute_force`, `grover_adaptive_search`, `quantum_annealing` | QUBO problems and QUBO-based algorithms |
+| `Qqaoa` | `QAOA` | Quantum Approximate Optimization Algorithm |
+| `Qwalk_optimization` | `QWOA`, `ctqw_complete`, `ctqw_hypercube`, `ctqw_cycle` | Quantum Walk Optimization Algorithm, also for constrained problems (walk restricted to the feasible solutions) |
+
+```python
+from Qsun.Qoptimization import (VQE, transverse_field_ising, ground_state, QAOA, QWOA, maxcut_qubo,
+                                qubo_diagonal, brute_force, grover_adaptive_search, quantum_annealing)
+
+# VQE: ground state of a 4-qubit transverse-field Ising chain
+H = transverse_field_ising(4, J=1.0, h=1.0)
+vqe = VQE(H, n_layers=3, iterations=150, seed=0).run()
+print(vqe.energy_, ground_state(H)[0])            # -4.744 vs exact -4.759
+
+# Max-Cut on a 5-node graph as a QUBO
+edges = [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (3, 4), (4, 1)]
+Q = maxcut_qubo(5, edges)
+print(brute_force(Q))                             # optimal cuts and cost -6
+qaoa = QAOA(qubo_diagonal(Q), p=3, iterations=80, seed=0).run()
+print(qaoa.best_bitstring_, qaoa.approximation_ratio_, qaoa.success_probability_)
+qwoa = QWOA(qubo_diagonal(Q), p=3, graph='complete', iterations=80, seed=0).run()
+print(grover_adaptive_search(Q, seed=0)['bitstring'])
+print(quantum_annealing(Q, total_time=50, steps=200)[1:])   # (best bitstring, probability of an optimum)
+```
+
+## Quantum machine learning (`Qsun.Qml`)
+| Module | Main functions / classes | Content |
+|---|---|---|
+| `Qkernel_methods` | `quantum_kernel_matrix`, `kernel_target_alignment`, `QuantumKernelRidge` | Fidelity quantum kernel K(x, x') = \|⟨φ(x)\|φ(x')⟩\|², computed with one matrix product |
+| `Qsvm` | `QSVC` | Quantum support vector classifier: C-SVM (SMO solver) or least-squares SVM |
+| `Qnn` | `QNN` | Variational quantum neural network (classification or regression, data re-uploading, parameter-shift training, all samples simulated as one batch) |
+| `Qpca` | `QPCA` | Quantum PCA: phase estimation of e^{2πiτρ} on the purified data density matrix |
+| `Qreservoir` | `QuantumReservoir` | Quantum reservoir computing (time series, exact input reset) and quantum extreme learning machine (static data) |
+
+All models use a scikit-learn-like interface: `fit`, `predict`, `score`, and `transform` where it applies. Features used as rotation angles should be scaled to about [0, π] (QNN) or [0, 1] (reservoir).
+
+```python
+from Qsun.Qml import QSVC, QNN, QPCA, QuantumReservoir, quantum_kernel_matrix
+from Qsun.Qencodes import ZZFeatureMap_encode
+
+rng = np.random.default_rng(0)
+X = rng.uniform(-1, 1, (80, 2)); y = (np.sum(X**2, axis=1) < 0.5).astype(int)   # circle dataset
+
+feature_map = lambda x: ZZFeatureMap_encode(np.pi/2*(x + 1), n_layers=1)
+K = quantum_kernel_matrix(X, feature_map=feature_map)             # 80 x 80 kernel matrix
+svc = QSVC(feature_map, C=10).fit(X, y)
+qnn = QNN(n_layers=3, epochs=30, seed=0).fit(np.pi/2*(X + 1), y)
+print(svc.score(X, y), qnn.score(np.pi/2*(X + 1), y))
+
+data = rng.multivariate_normal(np.zeros(4), np.diag([3, 2, 0.6, 0.2]), 500)
+qpca = QPCA(n_components=2, n_count=9).fit(data)
+print(qpca.explained_variance_ratio_, qpca.components_)
+
+s = rng.uniform(0, 1, 500)                                        # memory task: recall the previous input
+reservoir = QuantumReservoir(n_qubits=6, seed=0).fit(s[:400], np.roll(s, 1)[:400], sequence=True, washout=20)
+print(reservoir.score(s[400:], np.roll(s, 1)[400:], sequence=True, washout=20))
+```
+
+## Examples
+| Notebook | Content |
+|---|---|
+| [`examples/VQE_Ising_Qsun.ipynb`](examples/VQE_Ising_Qsun.ipynb) | Variational Quantum Eigensolver for the transverse-field Ising model with parameter-shift gradients |
+| [`examples/Quantum_Algorithms_Qsun.ipynb`](examples/Quantum_Algorithms_Qsun.ipynb) | QFT, QPE, Grover, Deutsch–Jozsa, Bernstein–Vazirani and Shor, step by step |
+| [`examples/Quantum_Optimization_Qsun.ipynb`](examples/Quantum_Optimization_Qsun.ipynb) | VQE (Heisenberg chain), Max-Cut with QAOA, constrained portfolio selection with QWOA, number partitioning with Grover Adaptive Search, quantum annealing |
+| [`examples/Quantum_ML_Qsun.ipynb`](examples/Quantum_ML_Qsun.ipynb) | Quantum kernels and feature-map choice, QSVC, QNN (classification and regression), Quantum PCA, quantum reservoir computing (memory capacity, NARMA2) |
+
+## Performance (Qsun 1.x vs 2.0)
+Benchmark: one layer of `H`, `RY` and `RZ` on every qubit plus a CNOT chain, then ⟨Z⟩. Run on a 10-core Apple laptop with 16 GB of RAM.
+
+| Qubits | Gates | Qsun 1.x | Qsun 2.0 |
+|---:|---:|---:|---:|
+| 14 | 55 | 0.35 s | 0.002 s |
+| 18 | 71 | 5.7 s | 0.05 s |
+| 24 | 95 | ~10 min (estimated) | 3.6 s |
+| 28 | 111 | out of memory | 94 s (48 s with `complex64`) |
+
+Small variational circuits are also faster: a 4-qubit encoding circuit takes 0.09 ms in 2.0, against 0.16 ms in 1.x. The memory needed is 16 · 2ⁿ bytes with `complex` (8 · 2ⁿ with `complex64`). For example, 28 qubits need 4 GB.
+
+## Upgrading from Qsun 1.x
+Your 1.x code runs unchanged. Keep these points in mind:
+- Gates now modify `wavefunction.amplitude` **in place**. To keep a snapshot of a state, copy it first, for example `saved = circuit.amplitude.copy()` or `copy.deepcopy(circuit)`.
+- `wavefunction.state` (the list of bitstrings) is built only when it is used. Use the new `wavefunction.qubit_num` to get the number of qubits instead of `len(wavefunction.state[0])`.
+- Real-valued amplitudes, for example from `qubit_encode` or `unit_encode`, are converted to complex automatically at the first gate.
+- Qubit 0 is still the **most significant bit**: in `|q0 q1 ... qn-1>`, qubit 0 is the left-most character.
+
+## Changelog
+- **2.0.0 (Dec 2026)**
+  - Vectorized, in-place NumPy kernels for all gates and measurements, and for `Qdata` and `Qkernels`.
+  - The basis bitstrings are built only when needed. Added `Qubit(n, dtype=...)` and `wavefunction.qubit_num`.
+  - New gates `Unitary`, `CUnitary` and `Permutation`. New measurements `register_probabilities` and `measure_register`.
+  - New sub-package `Qsun.Qalgorithms`: QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo (amplitude estimation).
+  - New sub-package `Qsun.Qoptimization`: Hamiltonian tools, optimizers (parameter shift, Adam, SPSA), VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing and QWOA.
+  - New sub-package `Qsun.Qml`: quantum kernel methods, QSVC, QNN, QPCA and quantum reservoir computing.
+  - New gate `Diagonal` and new measurement `pauli_string_expectation`.
+  - New example notebooks in `examples/`: VQE, quantum algorithms, quantum optimization and quantum machine learning.
+- **1.x (2021 – Jan 2026)**
+  - Jan 2026: new data encodings (`YZ_CX`, `HighDim`, `HZY_CZ`, `Chebyshev`, `ZFeatureMap`, `ZZFeatureMap`, ...).
+  - Dec 2025: `ISWAP`, `SISWAP`, Hadamard test, many-body correlators and entanglement entropy.
+  - Oct 2025: controlled rotations `CRX`, `CRY`, `CRZ`, Pauli expectations and the projected quantum kernel.
+  - 2021: first release (state-vector simulator, gates, measurements, encodings, quantum kernels, quantum walks).
 
 ## Citation policy
 

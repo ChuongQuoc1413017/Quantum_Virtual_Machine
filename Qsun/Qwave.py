@@ -6,14 +6,53 @@ Created on Thu Apr 29 21:24:01 2021
 """
 import numpy as np
 
+def basis_states(qubit_num, index=None):
+    """return bitstrings '00..0', ..., '11..1' (or only those at the given indices)"""
+    if index is None:
+        index = np.arange(2**qubit_num, dtype=np.int64)
+    index = np.asarray(index, dtype=np.int64)
+    if qubit_num == 0:
+        return np.full(len(index), '', dtype='<U1')
+    shifts = np.arange(qubit_num-1, -1, -1, dtype=np.int64)
+    bits = ((index[:, None] >> shifts) & 1).astype(np.uint8) + ord('0')
+    return np.ascontiguousarray(bits).view('S'+str(qubit_num)).ravel().astype('U'+str(qubit_num))
+
+def basis_bits(qubit_num):
+    """return a (2**qubit_num, qubit_num) array of bits, row x = binary digits of x (qubit 0 first)
+    Updated on Thursday Dec 03, 2026"""
+    index = np.arange(2**qubit_num, dtype=np.int64)
+    shifts = np.arange(qubit_num-1, -1, -1, dtype=np.int64)
+    return ((index[:, None] >> shifts) & 1).astype(np.int8)
+
 class Wavefunction(object):
     """a wavefunction representing a quantum state"""
 
     def __init__(self, states, amplitude_vector):
-        self.state = states
+        """states = None means the computational basis |0...0>, ..., |1...1>,
+        it is only built when someone asks for it (saves memory for many qubits)"""
+        self._state = states
         self.amplitude = amplitude_vector
         self.visual = []
-    
+
+    """
+    Updated on Thursday Dec 03, 2026
+    """
+    @property
+    def qubit_num(self):
+        """number of qubits of the wavefunction"""
+        return len(self.amplitude).bit_length() - 1
+
+    @property
+    def state(self):
+        """basis states as bitstrings, created lazily from the amplitude size"""
+        if self._state is None or len(self._state) != len(self.amplitude):
+            self._state = basis_states(self.qubit_num)
+        return self._state
+
+    @state.setter
+    def state(self, states):
+        self._state = states
+
     def probabilities(self):
         """returns a dictionary of associated probabilities."""
         return np.abs(self.amplitude) ** 2
@@ -28,7 +67,7 @@ class Wavefunction(object):
     
     def visual_circuit(self):
         """Visualization of a ciruict"""
-        n = len((self.state)[0])
+        n = self.qubit_num
         a = self.visual
         b = [[]]*(2*n)
         for i in range(2*n):
@@ -53,11 +92,10 @@ class Wavefunction(object):
                         b[2*i][j] = 1
 
         for j in range(len(a)):
-            if ('CX' in a[j]) or ('CCX' in a[j]) or ('SWAP' in a[j]) or ('CSWAP' in a[j]):
-                for i in range(2*min(a[j][:-1])+1, 2*max(a[j][:-1]), 2):
-                    b[i][j] = 2
-            if ('CP' in a[j]) or ('CRX' in a[j]):
-                for i in range(2*min(a[j][:-2])+1, 2*max(a[j][:-2]), 2):
+            # vertical line between the qubits of every multi-qubit gate (Updated on Thursday Dec 03, 2026)
+            qubits = [x for x in a[j] if not isinstance(x, str)]
+            if len(qubits) > 1:
+                for i in range(2*min(qubits)+1, 2*max(qubits), 2):
                     b[i][j] = 2
 
         string_out = [[]]*(2*n)
@@ -82,7 +120,7 @@ class Wavefunction(object):
                     out += '---'
 
                 if b[2*i][j] == 1:
-                    out += a[j][-1] + '--'
+                    out += (a[j][-1][:2] + '--')[:3]
 
                 if b[2*i][j] == 1.5:
                     out += a[j][-2] + '-'

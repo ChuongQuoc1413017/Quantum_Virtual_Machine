@@ -50,7 +50,7 @@ def unit_encode(sample):
 def entangle(circuit, entanglement):
     ''' Add entanglement to the qubits'''
     circuit_layer = circuit
-    qubit_num = int(math.ceil(np.log2(len(circuit_layer.state))))
+    qubit_num = circuit_layer.qubit_num
     if entanglement == "linear":
         for i in range(qubit_num - 1):
             CNOT(circuit_layer, i, i + 1)
