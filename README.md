@@ -382,6 +382,7 @@ print(barren_plateau_scan([2, 4, 6], cost='global', n_samples=100)['variance']) 
 | [`examples/Quantum_ML_Qsun.ipynb`](examples/Quantum_ML_Qsun.ipynb) | Quantum kernels and feature-map choice, QSVC, QNN (classification and regression), Quantum PCA, quantum reservoir computing (memory capacity, NARMA2) |
 | [`examples/Quantum_Analysis_Qsun.ipynb`](examples/Quantum_Analysis_Qsun.ipynb) | Resource and complexity analysis: entanglement (area vs volume law, Shor's registers), coherence and magic, T-count, classical-simulation cost, query complexity, measured scaling of Grover Adaptive Search, expressibility and barren plateaus |
 | [`examples/Quantum_Finance_Qsun.ipynb`](examples/Quantum_Finance_Qsun.ipynb) | Quantum finance: loading price distributions, option pricing (quantum vs classical error, basket options), portfolio optimization and the efficient frontier, VaR and CVaR, credit risk with correlated defaults |
+| [`examples/Comparison_Qsun.ipynb`](examples/Comparison_Qsun.ipynb) | Qsun 2.0 vs Qsun 1.0 (from git history) and vs Qiskit Aer, PennyLane, Cirq and Qulacs: correctness, speed, small-circuit overhead, gradients, noisy simulation, features. Needs `pip install qiskit qiskit-aer pennylane cirq qulacs` |
 
 ## Performance (Qsun 1.x vs 2.0)
 Benchmark: one layer of `H`, `RY` and `RZ` on every qubit plus a CNOT chain, then ⟨Z⟩. Run on a 10-core Apple laptop with 16 GB of RAM.
@@ -423,7 +424,7 @@ Your 1.x code runs unchanged. Keep these points in mind:
     - `Qcredit_risk`.
   - New sub-package `Qsun.Qanalysis`: entanglement, coherence and magic measures, circuit resource counting (T-count, depth), classical-simulation cost, query complexity, complexity profiles, scaling fits, expressibility and barren-plateau analysis.
   - New circuit drawings (`Qsun/Qvisual.py`): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (`draw()`). Gates record their angles, and `S` and `T` now appear as a single gate.
-  - New example notebooks in `examples/`: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning, algorithm analysis and quantum finance.
+  - New example notebooks in `examples/`: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning, algorithm analysis, quantum finance, and a comparison with Qsun 1.0, Qiskit, PennyLane, Cirq and Qulacs.
 - **1.x (2021 – Jan 2026)**
   - Jan 2026: new data encodings (`YZ_CX`, `HighDim`, `HZY_CZ`, `Chebyshev`, `ZFeatureMap`, `ZZFeatureMap`, ...).
   - Dec 2025: `ISWAP`, `SISWAP`, Hadamard test, many-body correlators and entanglement entropy.
