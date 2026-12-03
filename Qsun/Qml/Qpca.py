@@ -27,17 +27,21 @@ def density_matrix(X):
     return C/np.trace(C), float(np.trace(C))
 
 class QPCA:
-    def __init__(self, n_components=2, n_count=8, tau=0.5):
+    def __init__(self, n_components=2, n_count=8, tau=0.5, min_weight=0.02):
         """
         Parameters:
         -----------
         n_components : number of principal components
         n_count : counting qubits (eigenvalue resolution 1/(tau 2^n_count))
         tau : evolution time, eigenphases tau*lambda in [0, tau] (tau < 1 avoids aliasing of lambda = 1 to 0)
+        min_weight : smallest peak probability kept (a peak's probability is about its eigenvalue, the
+                     explained variance ratio): weaker peaks are treated as noise, so fewer components may be
+                     returned; eigenvalues closer than about 6/(tau 2^n_count) may not be resolved
         """
         self.n_components = n_components
         self.n_count = n_count
         self.tau = tau
+        self.min_weight = min_weight
 
     def fit(self, X):
         X = np.asarray(X, dtype=float)
@@ -56,21 +60,29 @@ class QPCA:
         probs[0] = 0
         M = 2**self.n_count
         amplitude = circuit.amplitude.reshape(M, d, d)
-        eigenvalues, components = [], []
+        # Updated on Thursday Dec 03, 2026: an eigenvalue between two grid points splits its probability over
+        # both outcomes, so peaks are ranked by the probability summed over an outcome and its neighbours
+        # (a peak's total probability is about its eigenvalue); the peak and its tails are then cleared, and
+        # the components are returned sorted by eigenvalue
+        peaks = []
         for k in range(self.n_components):
-            y = int(np.argmax(probs))
-            if probs[y] < 1e-6:
+            smooth = probs + np.roll(probs, 1) + np.roll(probs, -1)
+            y = int(np.argmax(smooth))
+            if smooth[y] < self.min_weight:
                 break
             window = [w for w in range(y - 1, y + 2) if 0 < w < M]
             weights = self.probabilities_[window]
-            eigenvalues.append(float(np.sum(weights*np.array(window))/np.sum(weights)/(self.tau*M)))
+            estimate = float(np.sum(weights*np.array(window))/np.sum(weights)/(self.tau*M))
             # post-measurement system state: rho_sys = sum_y A_y A_y^dagger over the peak
             rho_sys = sum(amplitude[w] @ amplitude[w].conj().T for w in window)
             vec = np.linalg.eigh(rho_sys)[1][:, -1].real
             vec = vec[:X.shape[1]]
             vec = vec/np.linalg.norm(vec)
-            components.append(vec*np.sign(vec[np.argmax(np.abs(vec))]))
-            probs[window] = 0
+            peaks.append((estimate, vec*np.sign(vec[np.argmax(np.abs(vec))])))
+            probs[[w for w in range(y - 5, y + 6) if 0 <= w < M]] = 0          # the peak and its tails
+        peaks.sort(key=lambda peak: -peak[0])
+        eigenvalues = [peak[0] for peak in peaks]
+        components = [peak[1] for peak in peaks]
         self.eigenvalues_ = np.array(eigenvalues)                      # = explained variance ratio
         self.explained_variance_ratio_ = self.eigenvalues_
         self.explained_variance_ = self.eigenvalues_*trace/(len(X) - 1)
