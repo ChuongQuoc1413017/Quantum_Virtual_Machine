@@ -11,6 +11,7 @@
   - `Qsun.Qalgorithms`: QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo
   - `Qsun.Qoptimization`: VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing and the Quantum Walk Optimization Algorithm
   - `Qsun.Qml`: quantum kernels, QSVM, QNN, Quantum PCA and quantum reservoir computing
+  - `Qsun.Qnoise`: noise models (Kraus channels, T1/T2 relaxation, readout errors), noisy simulation with quantum trajectories or exact density matrices, and error mitigation
   - `Qsun.Qanalysis`: algorithm analysis with quantum resource theory (entanglement, coherence, magic) and quantum complexity theory (T-count, classical simulation cost, query complexity, scaling, barren plateaus)
 - **General gates.** `Unitary` and `CUnitary` apply any matrix to any set of qubits. `Permutation` applies classical reversible functions, and `Diagonal` applies a phase to every basis state.
 - **New measurements.** `register_probabilities` and `measure_register` measure only some of the qubits, and `pauli_string_expectation` gives ⟨P⟩ for any Pauli string such as `'XZIY'`.
@@ -21,7 +22,12 @@
 ## Features
 - **Only one dependency:** NumPy.
 - **Gates:** `H, X, Y, Z, S, T, Xsquare, RX, RY, RZ, Phase, CNOT, CCNOT, OR, CRX, CRY, CRZ, CPhase, SWAP, CSWAP, ISWAP, SISWAP, Unitary, CUnitary, Permutation, Diagonal`.
-- **Noise:** depolarizing channel `E`, `E_all`.
+- **Noise (`Qsun.Qnoise`):**
+  - Kraus channels: bit and phase flip, Pauli, depolarizing, amplitude and phase damping, T1/T2 thermal relaxation, coherent errors.
+  - `NoiseModel` with gate and readout errors.
+  - Simulation by quantum trajectories (`Qubit(n, noise=model)`) or exact density matrices.
+  - Mitigation: readout-error correction and zero-noise extrapolation.
+  - The original `E` and `E_all` are kept for compatibility.
 - **Measurement:** `measure_all`, `measure_one`, `collapse_one`, `measure_register`, `register_probabilities`, `pauli_expectation` (⟨X⟩, ⟨Y⟩, ⟨Z⟩) and `pauli_string_expectation`.
 - **Quantum machine learning:** data encodings, quantum kernels, and parameter-shift gradients built from Pauli expectations.
 - **Many-body analysis:** Pauli-Z correlators, connected correlators and entanglement entropy.
@@ -49,6 +55,7 @@
 | `Qsun/Qalgorithms/` | **New in 2.0:** well-known quantum algorithms |
 | `Qsun/Qoptimization/` | **New in 2.0:** quantum optimization algorithms |
 | `Qsun/Qml/` | **New in 2.0:** quantum machine learning algorithms |
+| `Qsun/Qnoise/` | **New in 2.0:** noise models, noisy simulation and error mitigation |
 | `Qsun/Qanalysis/` | **New in 2.0:** resource-theory and complexity-theory analysis of algorithms |
 | `examples/` | Jupyter notebooks with step-by-step examples |
 
@@ -246,6 +253,42 @@ reservoir = QuantumReservoir(n_qubits=6, seed=0).fit(s[:400], np.roll(s, 1)[:400
 print(reservoir.score(s[400:], np.roll(s, 1)[400:], sequence=True, washout=20))
 ```
 
+## Noise (`Qsun.Qnoise`)
+| Module | Main functions / classes | Content |
+|---|---|---|
+| `Qchannels` | `bit_flip`, `phase_flip`, `pauli_channel`, `depolarizing`, `amplitude_damping`, `phase_damping`, `thermal_relaxation`, `coherent_rotation`, `unitary_error`, `compose` | Quantum channels as Kraus operators (checked to be trace preserving) |
+| `Qnoise_model` | `NoiseModel` | Errors after chosen gates (`'all'`, `'single'`, `'two'` or gate names), on all or selected qubits, plus readout errors |
+| `Qtrajectory` | `run_trajectories`, `Qubit(n, noise=model)` | Monte Carlo wavefunction simulation: memory 2^n, scales to many qubits |
+| `Qdensity` | `density_matrix`, `DensityMatrix` | Exact noisy density matrix of any Qsun circuit (replay of its gate log), up to about 12 qubits |
+| `Qreadout` | `apply_readout_error`, `measure_noisy`, `mitigate_readout` | Measurement errors and their correction |
+| `Qmitigation` | `zero_noise_extrapolation`, `extrapolate` | Zero-noise extrapolation |
+
+```python
+from Qsun.Qmeas import pauli_string_expectation
+from Qsun.Qnoise import (NoiseModel, depolarizing, thermal_relaxation, density_matrix, run_trajectories,
+                         measure_noisy, mitigate_readout, counts_to_probabilities, zero_noise_extrapolation)
+
+model = NoiseModel(seed=0)
+model.add_all_qubit_error(depolarizing(0.01), ['single'])              # after every 1-qubit gate
+model.add_all_qubit_error(depolarizing(0.05, 2), ['CX'])                # 2-qubit error after every CNOT
+model.add_all_qubit_error(thermal_relaxation(T1=50, T2=30, time=0.5), ['all'])
+model.add_readout_error(p01=0.02, p10=0.05)
+
+bell = Qubit(2); H(bell, 0); CNOT(bell, 0, 1)                          # ideal circuit
+rho = density_matrix(bell, model)                                       # exact noisy density matrix
+print(rho.fidelity(bell), rho.expectation('ZZ'), rho.purity())
+
+noisy = Qubit(2, noise=model); H(noisy, 0); CNOT(noisy, 0, 1)          # one noisy trajectory
+result = run_trajectories(lambda c: (H(c, 0), CNOT(c, 0, 1)), 2, model, n_trajectories=1000,
+                          observable=lambda c: pauli_string_expectation(c, 'ZZ'))
+print(result['mean'], '+-', result['stderr'])                           # agrees with rho.expectation('ZZ')
+
+bits, counts = measure_noisy(bell, 10000, model, seed=1)                # shots with readout errors
+print(mitigate_readout(counts_to_probabilities(bits, counts, 2), model))   # close to [0.5, 0, 0, 0.5]
+zne = zero_noise_extrapolation(lambda m: density_matrix(bell, m).expectation('ZZ'), model, scales=(1, 2, 3))
+print(zne['unmitigated'], '->', zne['mitigated'])                       # mitigated value close to the ideal 1
+```
+
 ## Algorithm analysis (`Qsun.Qanalysis`)
 Quantum algorithms are powered by **resources** (entanglement, coherence and magic, i.e. non-stabilizerness), and their value is measured by **complexity**: how much they cost compared with the best classical method. This sub-package measures both.
 
@@ -318,6 +361,11 @@ Your 1.x code runs unchanged. Keep these points in mind:
   - New sub-package `Qsun.Qoptimization`: Hamiltonian tools, optimizers (parameter shift, Adam, SPSA), VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing and QWOA.
   - New sub-package `Qsun.Qml`: quantum kernel methods, QSVC, QNN, QPCA and quantum reservoir computing.
   - New gate `Diagonal` and new measurement `pauli_string_expectation`.
+  - New sub-package `Qsun.Qnoise`:
+    - Kraus channels, `NoiseModel` with readout errors, and `Qubit(n, noise=model)`.
+    - Simulation by quantum trajectories or exact density matrices.
+    - Readout mitigation and zero-noise extrapolation.
+  - Gates log their matrix data, so any circuit can be replayed on a density matrix.
   - New sub-package `Qsun.Qanalysis`: entanglement, coherence and magic measures, circuit resource counting (T-count, depth), classical-simulation cost, query complexity, complexity profiles, scaling fits, expressibility and barren-plateau analysis.
   - New circuit drawings (`Qsun/Qvisual.py`): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (`draw()`). Gates record their angles, and `S` and `T` now appear as a single gate.
   - New example notebooks in `examples/`: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning and algorithm analysis.

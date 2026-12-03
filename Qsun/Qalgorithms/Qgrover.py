@@ -10,7 +10,7 @@ Reference: L. K. Grover, Proc. 28th ACM STOC, 212 (1996), arXiv:quant-ph/9605043
 """
 import numpy as np
 from Qsun.Qcircuit import Qubit
-from Qsun.Qgates import H, _amplitude
+from Qsun.Qgates import H, _amplitude, _record, _LOG_DATA_LIMIT
 from Qsun.Qmeas import measure_all
 
 def _to_index(items, qubit_num):
@@ -24,8 +24,10 @@ def _to_index(items, qubit_num):
 def phase_oracle(wavefunction, marked):
     """Oracle: flip the sign of the marked basis states"""
     amplitude = _amplitude(wavefunction)
-    amplitude[_to_index(marked, wavefunction.qubit_num)] *= -1
-    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['Oracle'])
+    index = _to_index(marked, wavefunction.qubit_num)
+    amplitude[index] *= -1
+    meta = {'marked': index} if wavefunction.qubit_num <= _LOG_DATA_LIMIT else {}
+    _record(wavefunction, list(range(wavefunction.qubit_num)) + ['Oracle', meta])
 
 def diffusion(wavefunction):
     """Grover diffusion 2|s><s| - I = H^n (2|0><0| - I) H^n, i.e. inversion about the mean"""
@@ -33,7 +35,7 @@ def diffusion(wavefunction):
     mean = np.mean(amplitude)
     amplitude *= -1
     amplitude += 2*mean
-    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['Diffusion'])
+    _record(wavefunction, list(range(wavefunction.qubit_num)) + ['Diffusion'])
 
 def optimal_iterations(qubit_num, n_marked):
     """number of Grover iterations which maximizes the success probability"""

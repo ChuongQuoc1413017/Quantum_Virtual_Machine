@@ -9,13 +9,16 @@ import itertools
 import numpy as np
 
 # https://stackoverflow.com/questions/4928297/all-permutations-of-a-binary-sequence-x-bits-long
-def Qubit(qubit_num, dtype=complex):
+def Qubit(qubit_num, dtype=complex, noise=None):
     """create a quantum circuit
     Updated on Thursday Dec 03, 2026: the basis states are not stored anymore (built lazily),
-    dtype = np.complex64 halves the memory (one more qubit) with single precision"""
+    dtype = np.complex64 halves the memory (one more qubit) with single precision
+    noise = a Qsun.Qnoise.NoiseModel: its errors are applied after every gate (one quantum trajectory)"""
     amplitude_vector = np.zeros(2**qubit_num, dtype = dtype)
     amplitude_vector[0] = 1.0
-    return Wavefunction(None, amplitude_vector)
+    circuit = Wavefunction(None, amplitude_vector)
+    circuit.noise = noise
+    return circuit
 
 def Walk_Qubit(qubit_num=1, dim=1):
     """create a initial quantum state for hadamard coin"""

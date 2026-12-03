@@ -13,7 +13,7 @@ References: D. Deutsch and R. Jozsa, Proc. R. Soc. Lond. A 439, 553 (1992);
 import numpy as np
 from Qsun.Qwave import basis_states
 from Qsun.Qcircuit import Qubit
-from Qsun.Qgates import H, _amplitude
+from Qsun.Qgates import H, _amplitude, _record, _LOG_DATA_LIMIT
 
 def function_oracle(wavefunction, f):
     """Phase oracle |x> -> (-1)^f(x)|x>, f takes an integer x and returns 0 or 1"""
@@ -22,7 +22,8 @@ def function_oracle(wavefunction, f):
     if np.any((values != 0) & (values != 1)):
         raise TypeError("f must return 0 or 1")
     amplitude[values == 1] *= -1
-    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['Oracle'])
+    meta = {'marked': np.flatnonzero(values == 1)} if wavefunction.qubit_num <= _LOG_DATA_LIMIT else {}
+    _record(wavefunction, list(range(wavefunction.qubit_num)) + ['Oracle', meta])
 
 def deutsch_jozsa(qubit_num, f):
     """return ('constant' or 'balanced', wavefunction)"""

@@ -25,6 +25,17 @@ def _amplitude(wavefunction):
         wavefunction.amplitude = amplitude
     return amplitude
 
+_LOG_DATA_LIMIT = 14            # store the data of black-box gates in the log only up to this many qubits
+
+def _record(wavefunction, entry):
+    """append the gate to the log; if a noise model is attached (wavefunction.noise),
+    apply its errors after the gate (quantum-trajectory simulation, Qsun.Qnoise)
+    Updated on Thursday Dec 03, 2026"""
+    (wavefunction.visual).append(entry)
+    noise = getattr(wavefunction, 'noise', None)
+    if noise is not None:
+        noise.after_gate(wavefunction, entry)
+
 def _check(qubit_num, *qubits):
     """check that qubit indices are in range"""
     for q in qubits:
@@ -133,39 +144,39 @@ def _swap(wavefunction, target_1, target_2, phase=1, controls={}):
 def H(wavefunction, n):
     """Hadamard gate"""
     _apply(wavefunction, n, [[2**-0.5, 2**-0.5], [2**-0.5, -2**-0.5]])
-    (wavefunction.visual).append([n, 'H'])
+    _record(wavefunction, [n, 'H'])
 
 def X(wavefunction, n):
     """Pauli-X"""
     _apply(wavefunction, n, [[0, 1], [1, 0]])
-    (wavefunction.visual).append([n, 'X'])
+    _record(wavefunction, [n, 'X'])
 
 def Y(wavefunction, n):
     """Pauli-Y"""
     _apply(wavefunction, n, [[0, -1j], [1j, 0]])
-    (wavefunction.visual).append([n, 'Y'])
+    _record(wavefunction, [n, 'Y'])
 
 def Z(wavefunction, n):
     """Pauli-Z"""
     _apply(wavefunction, n, [[1, 0], [0, -1]])
-    (wavefunction.visual).append([n, 'Z'])
+    _record(wavefunction, [n, 'Z'])
 
 def RX(wavefunction, n, phi=0):
     """Rotation around X-axis gate"""
     c, s = cmath.cos(phi/2), cmath.sin(phi/2)
     _apply(wavefunction, n, [[c, -1j*s], [-1j*s, c]])
-    (wavefunction.visual).append([n, 'RX', phi])
+    _record(wavefunction, [n, 'RX', phi])
 
 def RY(wavefunction, n, phi=0):
     """Rotation around Y-axis gate"""
     c, s = cmath.cos(phi/2), cmath.sin(phi/2)
     _apply(wavefunction, n, [[c, -s], [s, c]])
-    (wavefunction.visual).append([n, 'RY', phi])
+    _record(wavefunction, [n, 'RY', phi])
 
 def RZ(wavefunction, n, phi=0):
     """Rotation around Z-axis gate"""
     _apply(wavefunction, n, [[cmath.exp(-1j*phi/2), 0], [0, cmath.exp(1j*phi/2)]])
-    (wavefunction.visual).append([n, 'RZ', phi])
+    _record(wavefunction, [n, 'RZ', phi])
 """
 
 Updated on Tuesday Oct 14, 2025
@@ -180,59 +191,59 @@ def CRX(wavefunction, control, target, phi=0):
     _distinct(control, target)
     c, s = cmath.cos(phi/2), cmath.sin(phi/2)
     _apply(wavefunction, target, [[c, -1j*s], [-1j*s, c]], {control: 1})
-    (wavefunction.visual).append([control, target, 'CRX', phi])
+    _record(wavefunction, [control, target, 'CRX', phi])
 
 def CRY(wavefunction, control, target, phi=0):
     """ Controlled RY gate - implements controlled rotation around Y-axis."""
     _distinct(control, target)
     c, s = cmath.cos(phi/2), cmath.sin(phi/2)
     _apply(wavefunction, target, [[c, -s], [s, c]], {control: 1})
-    (wavefunction.visual).append([control, target, 'CRY', phi])
+    _record(wavefunction, [control, target, 'CRY', phi])
 
 def CRZ(wavefunction, control, target, phi=0):
     """Controlled RZ gate - implements controlled rotation around Z-axis"""
     _distinct(control, target)
     _apply(wavefunction, target, [[cmath.exp(-1j*phi/2), 0], [0, cmath.exp(1j*phi/2)]], {control: 1})
-    (wavefunction.visual).append([control, target, 'CRZ', phi])
+    _record(wavefunction, [control, target, 'CRZ', phi])
 
 def Phase(wavefunction, n, phi=0):
     """PHASE gate"""
     _apply(wavefunction, n, [[1, 0], [0, cmath.exp(1j*phi)]])
-    (wavefunction.visual).append([n, 'P', phi])
+    _record(wavefunction, [n, 'P', phi])
 
 def S(wavefunction, n):
     """Phase(pi/2)"""
     _apply(wavefunction, n, [[1, 0], [0, 1j]])
-    (wavefunction.visual).append([n, 'S'])
+    _record(wavefunction, [n, 'S'])
 
 def T(wavefunction, n):
     """Phase(pi/4)"""
     _apply(wavefunction, n, [[1, 0], [0, cmath.exp(1j*cmath.pi/4)]])
-    (wavefunction.visual).append([n, 'T'])
+    _record(wavefunction, [n, 'T'])
 
 def Xsquare(wavefunction, n):
     """a square root of the NOT gate."""
     _apply(wavefunction, n, [[(1+1j)/2, (1-1j)/2], [(1-1j)/2, (1+1j)/2]])
-    (wavefunction.visual).append([n, 'XS'])
+    _record(wavefunction, [n, 'XS'])
 
 def CNOT(wavefunction, control, target):
     """Flip target if control is |1>"""
     _distinct(control, target)
     _apply(wavefunction, target, [[0, 1], [1, 0]], {control: 1})
-    (wavefunction.visual).append([control, target, 'CX'])
+    _record(wavefunction, [control, target, 'CX'])
 
 def CPhase(wavefunction, control, target, phi=0):
     """Controlled PHASE gate"""
     _distinct(control, target)
     _apply(wavefunction, target, [[1, 0], [0, cmath.exp(1j*phi)]], {control: 1})
-    (wavefunction.visual).append([control, target, 'CP', phi])
+    _record(wavefunction, [control, target, 'CP', phi])
 
 def CCNOT(wavefunction, control_1, control_2, target):
     """CCNOT - double-controlled-X"""
     if control_1 == target or control_2 == target or control_1 == control_2:
         raise TypeError("Control qubit and target qubit must be distinct")
     _apply(wavefunction, target, [[0, 1], [1, 0]], {control_1: 1, control_2: 1})
-    (wavefunction.visual).append([control_1, control_2, target, 'CCX'])
+    _record(wavefunction, [control_1, control_2, target, 'CCX'])
 
 def OR(wavefunction, control_1, control_2, target):
     """flip target if control_1 OR control_2 is |1>"""
@@ -246,14 +257,14 @@ def SWAP(wavefunction, target_1, target_2):
     if target_1 == target_2:
         raise TypeError("Target qubits must be distinct")
     _swap(wavefunction, target_1, target_2)
-    (wavefunction.visual).append([target_1, target_2, 'SWAP'])
+    _record(wavefunction, [target_1, target_2, 'SWAP'])
 
 def CSWAP(wavefunction, control, target_1, target_2):
     """CSwap gate"""
     if control == target_1 or control == target_2 or target_1 == target_2:
         raise TypeError("Control qubit and target qubit must be distinct")
     _swap(wavefunction, target_1, target_2, controls = {control: 1})
-    (wavefunction.visual).append([target_1, target_2, control, 'CSWAP'])
+    _record(wavefunction, [target_1, target_2, control, 'CSWAP'])
 """
 
 Updated on Sunday Dec 07, 2025
@@ -265,7 +276,7 @@ def ISWAP(wavefunction, target_1, target_2):
     if target_1 == target_2:
         raise TypeError("Target qubits must be distinct")
     _swap(wavefunction, target_1, target_2, phase = 1j)
-    (wavefunction.visual).append([target_1, target_2, 'ISWAP'])
+    _record(wavefunction, [target_1, target_2, 'ISWAP'])
 
 def SISWAP(wavefunction, target_1, target_2):
     """square root of iSWAP gate"""
@@ -286,7 +297,7 @@ def SISWAP(wavefunction, target_1, target_2):
         b_a += 1j*c*b_b
         b_b *= c
         b_b += 1j*c*temp
-    (wavefunction.visual).append([target_1, target_2, 'SISWAP'])
+    _record(wavefunction, [target_1, target_2, 'SISWAP'])
 
 def E(wavefunction, p, n):
     """Quantum depolarizing channel"""
@@ -327,6 +338,14 @@ def _register(wavefunction, targets, controls):
     axes = [t - sum(c < t for c in controls) for t in targets]
     return np.moveaxis(sub, axes, list(range(len(targets))))
 
+def _matrix_on(wavefunction, targets, matrix, controls=()):
+    """apply any 2**k x 2**k matrix (not necessarily unitary) on the targets, without logging"""
+    targets = list(targets)
+    sub = _register(wavefunction, targets, controls)
+    k = len(targets)
+    new = np.tensordot(np.asarray(matrix).reshape([2]*(2*k)), sub, axes=(list(range(k, 2*k)), list(range(k))))
+    sub[...] = new
+
 def Unitary(wavefunction, targets, matrix, controls=[]):
     """apply a 2**k x 2**k unitary matrix on the k target qubits (targets[0] is the most significant bit),
     only on the basis states where every control qubit is |1>"""
@@ -334,11 +353,8 @@ def Unitary(wavefunction, targets, matrix, controls=[]):
     matrix = np.asarray(matrix)
     if matrix.shape != (2**len(targets), 2**len(targets)):
         raise TypeError("The matrix must have the shape (2**len(targets), 2**len(targets))")
-    sub = _register(wavefunction, targets, controls)
-    k = len(targets)
-    new = np.tensordot(matrix.reshape([2]*(2*k)), sub, axes=(list(range(k, 2*k)), list(range(k))))
-    sub[...] = new
-    (wavefunction.visual).append(list(controls) + targets + ['U', {'controls': len(list(controls))}])
+    _matrix_on(wavefunction, targets, matrix, controls)
+    _record(wavefunction, list(controls) + targets + ['U', {'controls': len(list(controls)), 'matrix': matrix}])
 
 def CUnitary(wavefunction, control, targets, matrix):
     """Controlled unitary gate"""
@@ -356,7 +372,7 @@ def Permutation(wavefunction, targets, permutation, controls=[]):
     new = np.empty_like(flat)
     new[permutation] = flat
     sub[...] = new.reshape(sub.shape)
-    (wavefunction.visual).append(list(controls) + targets + ['Perm', {'controls': len(list(controls))}])
+    _record(wavefunction, list(controls) + targets + ['Perm', {'controls': len(list(controls)), 'permutation': permutation}])
 
 def Diagonal(wavefunction, diagonal):
     """multiply each amplitude by the given phase: |x> -> diagonal[x]|x>
@@ -366,4 +382,5 @@ def Diagonal(wavefunction, diagonal):
     if diagonal.shape != amplitude.shape:
         raise TypeError("The diagonal must have the same length as the amplitude vector")
     amplitude *= diagonal
-    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['Diag'])
+    meta = {'diagonal': diagonal} if wavefunction.qubit_num <= _LOG_DATA_LIMIT else {}
+    _record(wavefunction, list(range(wavefunction.qubit_num)) + ['Diag', meta])

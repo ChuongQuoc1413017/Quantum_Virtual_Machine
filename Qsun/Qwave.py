@@ -33,6 +33,7 @@ class Wavefunction(object):
         self._state = states
         self.amplitude = amplitude_vector
         self.visual = []
+        self.noise = None              # a Qsun.Qnoise.NoiseModel: errors after every gate (trajectories)
 
     """
     Updated on Thursday Dec 03, 2026
