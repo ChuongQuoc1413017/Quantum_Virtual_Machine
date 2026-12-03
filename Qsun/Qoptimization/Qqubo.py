@@ -78,10 +78,12 @@ def number_partitioning_qubo(numbers):
     Q[np.diag_indices_from(Q)] -= 4*total*a
     return Q, float(total**2)
 
-def grover_adaptive_search(Q, offset=0.0, max_iterations=100, patience=None, lam=6/5, seed=None):
+def grover_adaptive_search(Q, offset=0.0, max_iterations=None, patience=None, lam=6/5, seed=None):
     """Grover Adaptive Search for min C(x)
     patience: stop after this many iterations without improvement
               (default: enough failures for the number of rotations to reach sqrt(2**n))
+    max_iterations: optional cap on the number of rounds (default None: stop by patience only;
+                    every improvement restarts the rotation schedule, so large n needs many rounds)
     return dict: bitstring, cost, history of thresholds, number of oracle calls"""
     rng = np.random.default_rng(seed)
     n = len(Q)
@@ -92,7 +94,9 @@ def grover_adaptive_search(Q, offset=0.0, max_iterations=100, patience=None, lam
     threshold = cost[x]
     history = [float(threshold)]
     m, calls, fails = 1.0, 0, 0
-    for it in range(max_iterations):
+    it = 0
+    while max_iterations is None or it < max_iterations:
+        it += 1
         marked = np.nonzero(cost < threshold)[0]
         rotations = int(rng.integers(0, int(np.ceil(m)))) if m > 1 else 0
         circuit = Qubit(n)

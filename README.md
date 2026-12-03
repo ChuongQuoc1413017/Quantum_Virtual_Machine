@@ -11,6 +11,7 @@
   - `Qsun.Qalgorithms`: QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo
   - `Qsun.Qoptimization`: VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing and the Quantum Walk Optimization Algorithm
   - `Qsun.Qml`: quantum kernels, QSVM, QNN, Quantum PCA and quantum reservoir computing
+  - `Qsun.Qanalysis`: algorithm analysis with quantum resource theory (entanglement, coherence, magic) and quantum complexity theory (T-count, classical simulation cost, query complexity, scaling, barren plateaus)
 - **General gates.** `Unitary` and `CUnitary` apply any matrix to any set of qubits. `Permutation` applies classical reversible functions, and `Diagonal` applies a phase to every basis state.
 - **New measurements.** `register_probabilities` and `measure_register` measure only some of the qubits, and `pauli_string_expectation` gives ⟨P⟩ for any Pauli string such as `'XZIY'`.
 - **Better circuit drawings.** `visual_circuit()` packs gates into columns, shows angles (as multiples of π where possible), uses proper control, target and swap symbols, and wraps long circuits. The new `draw()` makes a matplotlib figure.
@@ -27,6 +28,10 @@
 - **Quantum algorithms:** QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo.
 - **Quantum optimization:** VQE, QAOA, QUBO problems, Grover Adaptive Search, quantum annealing and QWOA.
 - **Quantum machine learning:** QSVM, QNN, quantum kernel ridge regression, Quantum PCA and quantum reservoir computing.
+- **Algorithm analysis:**
+  - Entanglement, coherence and magic (stabilizer Rényi entropy) of states.
+  - Gate counts, depth and T-count of circuits.
+  - Classical-simulation cost, query complexity, scaling fits, expressibility and barren-plateau scans.
 - **Quantum walks:** 1D and 2D, with Hadamard and Grover coins.
 
 ## Package structure
@@ -44,6 +49,7 @@
 | `Qsun/Qalgorithms/` | **New in 2.0:** well-known quantum algorithms |
 | `Qsun/Qoptimization/` | **New in 2.0:** quantum optimization algorithms |
 | `Qsun/Qml/` | **New in 2.0:** quantum machine learning algorithms |
+| `Qsun/Qanalysis/` | **New in 2.0:** resource-theory and complexity-theory analysis of algorithms |
 | `examples/` | Jupyter notebooks with step-by-step examples |
 
 ## Installation
@@ -190,9 +196,9 @@ from Qsun.Qoptimization import (VQE, transverse_field_ising, ground_state, QAOA,
                                 qubo_diagonal, brute_force, grover_adaptive_search, quantum_annealing)
 
 # VQE: ground state of a 4-qubit transverse-field Ising chain
-H = transverse_field_ising(4, J=1.0, h=1.0)
-vqe = VQE(H, n_layers=3, iterations=150, seed=0).run()
-print(vqe.energy_, ground_state(H)[0])            # -4.744 vs exact -4.759
+hamiltonian = transverse_field_ising(4, J=1.0, h=1.0)
+vqe = VQE(hamiltonian, n_layers=3, iterations=150, seed=0).run()
+print(vqe.energy_, ground_state(hamiltonian)[0])            # -4.744 vs exact -4.759
 
 # Max-Cut on a 5-node graph as a QUBO
 edges = [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (3, 4), (4, 1)]
@@ -238,6 +244,40 @@ reservoir = QuantumReservoir(n_qubits=6, seed=0).fit(s[:400], np.roll(s, 1)[:400
 print(reservoir.score(s[400:], np.roll(s, 1)[400:], sequence=True, washout=20))
 ```
 
+## Algorithm analysis (`Qsun.Qanalysis`)
+Quantum algorithms are powered by **resources** (entanglement, coherence and magic, i.e. non-stabilizerness), and their value is measured by **complexity**: how much they cost compared with the best classical method. This sub-package measures both.
+
+| Module | Main functions | Content |
+|---|---|---|
+| `Qentanglement` | `entanglement_entropy`, `schmidt_rank`, `negativity`, `log_negativity`, `meyer_wallach`, `concurrence`, `entanglement_profile` | Entanglement of a state across cuts, between pairs, and globally |
+| `Qresources` | `l1_coherence`, `relative_entropy_coherence`, `participation_ratio`, `pauli_spectrum`, `stabilizer_renyi_entropy`, `is_stabilizer_state` | Coherence and magic. Magic (non-stabilizerness) is the resource Clifford circuits lack |
+| `Qcircuit_cost` | `circuit_resources` | Gate counts, depth, 2-qubit depth, parameters, Clifford vs non-Clifford gates, T-count estimate, connectivity |
+| `Qcomplexity` | `simulation_cost`, `query_complexity`, `complexity_profile`, `fit_scaling`, `COMPLEXITY_CLASSES` | Classical-simulation cost (state vector, Gottesman–Knill, stabilizer rank, MPS), quantum vs classical queries, speed-up type and caveats for 16 algorithms, polynomial vs exponential fits |
+| `Qexpressibility` | `expressibility`, `entangling_capability`, `gradient_variance`, `barren_plateau_scan` | Diagnostics of variational circuits |
+
+```python
+from Qsun.Qanalysis import (entanglement_entropy, meyer_wallach, stabilizer_renyi_entropy, circuit_resources,
+                            simulation_cost, query_complexity, complexity_profile, barren_plateau_scan)
+from Qsun.Qcircuit import Qubit
+from Qsun.Qgates import H, CNOT, T
+
+ghz = Qubit(4)
+H(ghz, 0)
+for q in range(1, 4):
+    CNOT(ghz, 0, q)
+print(entanglement_entropy(ghz, [0, 1]), meyer_wallach(ghz))   # 1.0 1.0
+print(stabilizer_renyi_entropy(ghz))                            # 0.0: GHZ is a stabilizer state
+print(simulation_cost(ghz)['cheapest_method'])                  # 'stabilizer' (Gottesman-Knill)
+
+magic = Qubit(1); H(magic, 0); T(magic, 0)
+print(stabilizer_renyi_entropy(magic))                          # log2(4/3) = 0.415
+
+print(circuit_resources(ghz)['t_count_estimate'])              # 0
+print(query_complexity('grover', n=20))                         # 804 quantum vs ~524288 classical queries
+print(complexity_profile('shor')['speedup'])
+print(barren_plateau_scan([2, 4, 6], cost='global', n_samples=100)['variance'])   # shrinks with n
+```
+
 ## Examples
 | Notebook | Content |
 |---|---|
@@ -245,6 +285,7 @@ print(reservoir.score(s[400:], np.roll(s, 1)[400:], sequence=True, washout=20))
 | [`examples/Quantum_Algorithms_Qsun.ipynb`](examples/Quantum_Algorithms_Qsun.ipynb) | QFT, QPE, Grover, Deutsch–Jozsa, Bernstein–Vazirani and Shor, step by step |
 | [`examples/Quantum_Optimization_Qsun.ipynb`](examples/Quantum_Optimization_Qsun.ipynb) | VQE (Heisenberg chain), Max-Cut with QAOA, constrained portfolio selection with QWOA, number partitioning with Grover Adaptive Search, quantum annealing |
 | [`examples/Quantum_ML_Qsun.ipynb`](examples/Quantum_ML_Qsun.ipynb) | Quantum kernels and feature-map choice, QSVC, QNN (classification and regression), Quantum PCA, quantum reservoir computing (memory capacity, NARMA2) |
+| [`examples/Quantum_Analysis_Qsun.ipynb`](examples/Quantum_Analysis_Qsun.ipynb) | Resource and complexity analysis: entanglement (area vs volume law, Shor's registers), coherence and magic, T-count, classical-simulation cost, query complexity, measured scaling of Grover Adaptive Search, expressibility and barren plateaus |
 
 ## Performance (Qsun 1.x vs 2.0)
 Benchmark: one layer of `H`, `RY` and `RZ` on every qubit plus a CNOT chain, then ⟨Z⟩. Run on a 10-core Apple laptop with 16 GB of RAM.
@@ -274,8 +315,9 @@ Your 1.x code runs unchanged. Keep these points in mind:
   - New sub-package `Qsun.Qoptimization`: Hamiltonian tools, optimizers (parameter shift, Adam, SPSA), VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing and QWOA.
   - New sub-package `Qsun.Qml`: quantum kernel methods, QSVC, QNN, QPCA and quantum reservoir computing.
   - New gate `Diagonal` and new measurement `pauli_string_expectation`.
+  - New sub-package `Qsun.Qanalysis`: entanglement, coherence and magic measures, circuit resource counting (T-count, depth), classical-simulation cost, query complexity, complexity profiles, scaling fits, expressibility and barren-plateau analysis.
   - New circuit drawings (`Qsun/Qvisual.py`): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (`draw()`). Gates record their angles, and `S` and `T` now appear as a single gate.
-  - New example notebooks in `examples/`: VQE, quantum algorithms, quantum optimization and quantum machine learning.
+  - New example notebooks in `examples/`: VQE, quantum algorithms, quantum optimization, quantum machine learning and algorithm analysis.
 - **1.x (2021 – Jan 2026)**
   - Jan 2026: new data encodings (`YZ_CX`, `HighDim`, `HZY_CZ`, `Chebyshev`, `ZFeatureMap`, `ZZFeatureMap`, ...).
   - Dec 2025: `ISWAP`, `SISWAP`, Hadamard test, many-body correlators and entanglement entropy.
