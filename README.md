@@ -66,6 +66,8 @@ print(Qsun.__version__)     # 2.0.0
 ```
 
 ## Quick start
+New to Qsun? Open the tutorial notebook [`examples/Tutorial_Qsun.ipynb`](examples/Tutorial_Qsun.ipynb).
+
 ```python
 import numpy as np
 from Qsun.Qcircuit import Qubit
@@ -281,6 +283,7 @@ print(barren_plateau_scan([2, 4, 6], cost='global', n_samples=100)['variance']) 
 ## Examples
 | Notebook | Content |
 |---|---|
+| [`examples/Tutorial_Qsun.ipynb`](examples/Tutorial_Qsun.ipynb) | **Start here:** step-by-step tutorial covering circuits, gates, drawing, measurement, noise, large circuits, custom gates, data encoding, gradients, a tour of all sub-packages, and a cheat sheet |
 | [`examples/VQE_Ising_Qsun.ipynb`](examples/VQE_Ising_Qsun.ipynb) | Variational Quantum Eigensolver for the transverse-field Ising model with parameter-shift gradients |
 | [`examples/Quantum_Algorithms_Qsun.ipynb`](examples/Quantum_Algorithms_Qsun.ipynb) | QFT, QPE, Grover, Deutsch–Jozsa, Bernstein–Vazirani and Shor, step by step |
 | [`examples/Quantum_Optimization_Qsun.ipynb`](examples/Quantum_Optimization_Qsun.ipynb) | VQE (Heisenberg chain), Max-Cut with QAOA, constrained portfolio selection with QWOA, number partitioning with Grover Adaptive Search, quantum annealing |
@@ -317,7 +320,7 @@ Your 1.x code runs unchanged. Keep these points in mind:
   - New gate `Diagonal` and new measurement `pauli_string_expectation`.
   - New sub-package `Qsun.Qanalysis`: entanglement, coherence and magic measures, circuit resource counting (T-count, depth), classical-simulation cost, query complexity, complexity profiles, scaling fits, expressibility and barren-plateau analysis.
   - New circuit drawings (`Qsun/Qvisual.py`): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (`draw()`). Gates record their angles, and `S` and `T` now appear as a single gate.
-  - New example notebooks in `examples/`: VQE, quantum algorithms, quantum optimization, quantum machine learning and algorithm analysis.
+  - New example notebooks in `examples/`: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning and algorithm analysis.
 - **1.x (2021 – Jan 2026)**
   - Jan 2026: new data encodings (`YZ_CX`, `HighDim`, `HZY_CZ`, `Chebyshev`, `ZFeatureMap`, `ZZFeatureMap`, ...).
   - Dec 2025: `ISWAP`, `SISWAP`, Hadamard test, many-body correlators and entanglement entropy.
