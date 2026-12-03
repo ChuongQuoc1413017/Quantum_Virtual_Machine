@@ -14,7 +14,8 @@ def Qubit(qubit_num, dtype=complex, noise=None):
     Updated on Thursday Dec 03, 2026: the basis states are not stored anymore (built lazily),
     dtype = np.complex64 halves the memory (one more qubit) with single precision
     noise = a Qsun.Qnoise.NoiseModel: its errors are applied after every gate (one quantum trajectory)"""
-    amplitude_vector = np.zeros(2**qubit_num, dtype = dtype)
+    from Qsun.Qbackend import zeros
+    amplitude_vector = zeros(2**qubit_num, dtype)            # NumPy array, or CuPy array with the 'cupy' backend
     amplitude_vector[0] = 1.0
     circuit = Wavefunction(None, amplitude_vector)
     circuit.noise = noise

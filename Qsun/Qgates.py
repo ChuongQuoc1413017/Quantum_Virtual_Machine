@@ -7,6 +7,7 @@ Created on Thu Apr 29 21:26:23 2021
 import numpy as np
 import cmath
 from functools import lru_cache
+from Qsun import Qbackend
 
 """
 
@@ -18,12 +19,30 @@ All gates are vectorized with NumPy and applied in place on the amplitude vector
 Qubit 0 is the most significant bit (same convention as before).
 """
 def _amplitude(wavefunction):
-    """return the amplitude as a contiguous complex array (stored back in the wavefunction)"""
+    """return the amplitude as a contiguous complex array (stored back in the wavefunction)
+    pending fused gates are applied first; CuPy arrays stay on the GPU"""
     amplitude = wavefunction.amplitude
-    if not (isinstance(amplitude, np.ndarray) and np.iscomplexobj(amplitude) and amplitude.flags.c_contiguous):
-        amplitude = np.ascontiguousarray(amplitude, dtype = complex)
+    xp = Qbackend.array_module(amplitude)
+    if xp is np:
+        if not (isinstance(amplitude, np.ndarray) and np.iscomplexobj(amplitude) and amplitude.flags.c_contiguous):
+            amplitude = np.ascontiguousarray(amplitude, dtype = complex)
+            wavefunction.amplitude = amplitude
+    elif not (xp.iscomplexobj(amplitude) and amplitude.flags.c_contiguous):
+        amplitude = xp.ascontiguousarray(amplitude, dtype = xp.complex128)
         wavefunction.amplitude = amplitude
     return amplitude
+
+def _bits(qubit_num, targets, controls):
+    """bit positions of the targets and controls (increasing, as int64 array) and the value of the control bits
+    (qubit q = bit qubit_num - 1 - q of the index), for the compiled kernels"""
+    value = 0
+    for q, v in controls.items():
+        value |= int(v) << (qubit_num - 1 - q)
+    fixed = sorted(qubit_num - 1 - q for q in list(targets) + list(controls.keys()))
+    return np.array(fixed, dtype=np.int64), value
+
+def _use_compiled(amplitude):
+    return Qbackend._STATE['name'] == 'numba' and isinstance(amplitude, np.ndarray)
 
 _LOG_DATA_LIMIT = 14            # store the data of black-box gates in the log only up to this many qubits
 
@@ -93,13 +112,41 @@ def _plan(qubit_num, target, controls):
     return tuple(shape), index[0], index[1], blocks
 
 def _apply(wavefunction, target, matrix, controls={}):
-    """apply a 2x2 matrix on the target qubit when every control qubit has its given value"""
+    """apply a 2x2 matrix on the target qubit when every control qubit has its given value
+    with gate fusion (Qsun.Qbackend), uncontrolled gates are only multiplied into a pending 2x2 matrix"""
+    if Qbackend._STATE['fusion'] and not controls and wavefunction.qubit_num >= Qbackend.FUSION_MIN_QUBITS:
+        _check(wavefunction.qubit_num, target)
+        m = np.array(matrix, dtype=complex)
+        pending = wavefunction._pending
+        pending[target] = m @ pending[target] if target in pending else m
+        return
+    _apply_raw(_amplitude(wavefunction), wavefunction.qubit_num, target, matrix, controls)
+
+def _flush(wavefunction):
+    """apply the pending fused single-qubit gates of a wavefunction"""
+    pending, wavefunction._pending = wavefunction._pending, {}
     amplitude = _amplitude(wavefunction)
-    shape, index_0, index_1, blocks = _plan(wavefunction.qubit_num, target, tuple(controls.items()))
+    for target, m in pending.items():
+        if not np.allclose(m, np.eye(2)):
+            _apply_raw(amplitude, wavefunction.qubit_num, target, m, {})
+
+def _apply_raw(amplitude, qubit_num, target, matrix, controls):
+    """the 2x2 kernel: compiled (Numba backend) or NumPy / CuPy views"""
+    (m00, m01), (m10, m11) = matrix
+    if _use_compiled(amplitude):
+        from Qsun import Qcompiled
+        _check(qubit_num, target, *controls.keys())
+        fixed, value = _bits(qubit_num, [target], controls)
+        b = qubit_num - 1 - target
+        if m01 == 0 and m10 == 0:
+            Qcompiled.kernel('apply_diag_1q', amplitude.size)(amplitude, b, complex(m00), complex(m11), fixed, value)
+        else:
+            Qcompiled.kernel('apply_1q', amplitude.size)(amplitude, b, complex(m00), complex(m01), complex(m10), complex(m11), fixed, value)
+        return
+    shape, index_0, index_1, blocks = _plan(qubit_num, target, tuple(controls.items()))
     view = amplitude.reshape(shape)
     a_0 = view[index_0]
     a_1 = view[index_1]
-    (m00, m01), (m10, m11) = matrix
     if m01 == 0 and m10 == 0:
         # diagonal gate
         if m00 != 1:
@@ -107,7 +154,7 @@ def _apply(wavefunction, target, matrix, controls={}):
         if m11 != 1:
             a_1 *= m11
         return
-    for block in blocks:
+    def update(block):
         b_0 = a_0[block]
         b_1 = a_1[block]
         temp = b_0.copy()
@@ -124,19 +171,27 @@ def _apply(wavefunction, target, matrix, controls={}):
             b_0 += m01*b_1
             b_1 *= m11
             b_1 += m10*temp
+    Qbackend.for_blocks(update, blocks)
 
 def _swap(wavefunction, target_1, target_2, phase=1, controls={}):
     """exchange |..0..1..> and |..1..0..> (multiplied by phase) when every control has its value"""
     amplitude = _amplitude(wavefunction)
     qubit_num = wavefunction.qubit_num
     _check(qubit_num, target_1, target_2, *controls.keys())
+    if _use_compiled(amplitude):
+        from Qsun import Qcompiled
+        fixed, value = _bits(qubit_num, [target_1, target_2], controls)
+        Qcompiled.kernel('apply_swap', amplitude.size)(amplitude, qubit_num - 1 - target_1, qubit_num - 1 - target_2,
+                                                       complex(phase), fixed, value)
+        return
     view, axis = _split(amplitude, qubit_num, [target_1, target_2] + list(controls.keys()))
     a_01 = _slice(view, axis, {**controls, target_1: 0, target_2: 1})
     a_10 = _slice(view, axis, {**controls, target_1: 1, target_2: 0})
-    for block in _blocks(a_01.shape):
+    def update(block):
         temp = a_01[block].copy()
         a_01[block] = a_10[block]
         a_10[block] = temp
+    Qbackend.for_blocks(update, list(_blocks(a_01.shape)))
     if phase != 1:
         a_01 *= phase
         a_10 *= phase
@@ -285,11 +340,16 @@ def SISWAP(wavefunction, target_1, target_2):
     amplitude = _amplitude(wavefunction)
     qubit_num = wavefunction.qubit_num
     _check(qubit_num, target_1, target_2)
+    c = 1.0 / np.sqrt(2.0)
+    if _use_compiled(amplitude):
+        _matrix_on(wavefunction, [target_1, target_2],
+                   np.array([[1, 0, 0, 0], [0, c, 1j*c, 0], [0, 1j*c, c, 0], [0, 0, 0, 1]], dtype=complex))
+        _record(wavefunction, [target_1, target_2, 'SISWAP'])
+        return
     view, axis = _split(amplitude, qubit_num, [target_1, target_2])
     a = _slice(view, axis, {target_1: 0, target_2: 1})
     b = _slice(view, axis, {target_1: 1, target_2: 0})
-    c = 1.0 / np.sqrt(2.0)
-    for block in _blocks(a.shape):
+    def update(block):
         b_a = a[block]
         b_b = b[block]
         temp = b_a.copy()
@@ -297,6 +357,7 @@ def SISWAP(wavefunction, target_1, target_2):
         b_a += 1j*c*b_b
         b_b *= c
         b_b += 1j*c*temp
+    Qbackend.for_blocks(update, list(_blocks(a.shape)))
     _record(wavefunction, [target_1, target_2, 'SISWAP'])
 
 def E(wavefunction, p, n):
@@ -336,14 +397,30 @@ def _register(wavefunction, targets, controls):
         index[c] = 1
     sub = psi[tuple(index)]
     axes = [t - sum(c < t for c in controls) for t in targets]
-    return np.moveaxis(sub, axes, list(range(len(targets))))
+    return Qbackend.array_module(sub).moveaxis(sub, axes, list(range(len(targets))))
 
 def _matrix_on(wavefunction, targets, matrix, controls=()):
     """apply any 2**k x 2**k matrix (not necessarily unitary) on the targets, without logging"""
     targets = list(targets)
-    sub = _register(wavefunction, targets, controls)
     k = len(targets)
-    new = np.tensordot(np.asarray(matrix).reshape([2]*(2*k)), sub, axes=(list(range(k, 2*k)), list(range(k))))
+    amplitude = _amplitude(wavefunction)
+    if _use_compiled(amplitude) and k <= 8:
+        from Qsun import Qcompiled
+        qubit_num = wavefunction.qubit_num
+        controls = list(controls)
+        _check(qubit_num, *targets, *controls)
+        if len(set(targets + controls)) != len(targets) + len(controls):
+            raise TypeError("Control qubit and target qubit must be distinct")
+        bits = [qubit_num - 1 - t for t in targets]
+        offsets = np.array([sum(((r >> (k - 1 - j)) & 1) << bits[j] for j in range(k)) for r in range(2**k)], dtype=np.int64)
+        fixed, value = _bits(qubit_num, targets, {c: 1 for c in controls})
+        import numba
+        Qcompiled.kernel('apply_matrix', amplitude.size)(amplitude, fixed, offsets, np.ascontiguousarray(matrix, dtype=complex),
+                                                         value, 8*numba.get_num_threads())
+        return
+    sub = _register(wavefunction, targets, controls)
+    xp = Qbackend.array_module(sub)
+    new = xp.tensordot(xp.asarray(matrix).reshape([2]*(2*k)), sub, axes=(list(range(k, 2*k)), list(range(k))))
     sub[...] = new
 
 def Unitary(wavefunction, targets, matrix, controls=[]):
@@ -368,9 +445,10 @@ def Permutation(wavefunction, targets, permutation, controls=[]):
     if len(permutation) != 2**len(targets) or not np.array_equal(np.sort(permutation), np.arange(2**len(targets))):
         raise TypeError("permutation must be a permutation of range(2**len(targets))")
     sub = _register(wavefunction, targets, controls)
+    xp = Qbackend.array_module(sub)
     flat = sub.reshape(2**len(targets), -1)
-    new = np.empty_like(flat)
-    new[permutation] = flat
+    new = xp.empty_like(flat)
+    new[xp.asarray(permutation)] = flat
     sub[...] = new.reshape(sub.shape)
     _record(wavefunction, list(controls) + targets + ['Perm', {'controls': len(list(controls)), 'permutation': permutation}])
 
@@ -378,9 +456,16 @@ def Diagonal(wavefunction, diagonal):
     """multiply each amplitude by the given phase: |x> -> diagonal[x]|x>
     (e.g. diagonal = exp(-i*gamma*C(x)) for a cost function C, as in QAOA)"""
     amplitude = _amplitude(wavefunction)
-    diagonal = np.asarray(diagonal)
+    xp = Qbackend.array_module(amplitude)
+    if diagonal.__class__.__module__.startswith('cupy') and xp is np:
+        diagonal = diagonal.get()
+    diagonal = xp.asarray(diagonal)
     if diagonal.shape != amplitude.shape:
         raise TypeError("The diagonal must have the same length as the amplitude vector")
-    amplitude *= diagonal
+    if _use_compiled(amplitude):
+        from Qsun import Qcompiled
+        Qcompiled.kernel('multiply', amplitude.size)(amplitude, np.ascontiguousarray(diagonal, dtype=amplitude.dtype))
+    else:
+        amplitude *= diagonal
     meta = {'diagonal': diagonal} if wavefunction.qubit_num <= _LOG_DATA_LIMIT else {}
     _record(wavefunction, list(range(wavefunction.qubit_num)) + ['Diag', meta])

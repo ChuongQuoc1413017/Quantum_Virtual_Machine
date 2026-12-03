@@ -1,0 +1,97 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Thursday Dec 03, 2026
+
+Qsun.Qbackend: how the state vector is computed (same gate API for every backend)
+    set_backend('numpy', threads=1, fusion=False)   default: pure NumPy (threads > 1: large registers are
+                                                    split into blocks processed by a thread pool)
+    set_backend('numba', threads=None, fusion=True) compiled kernels (Numba) running on all CPU cores
+    set_backend('cupy', fusion=True)                state vector on an NVIDIA GPU (CuPy arrays)
+    get_backend()                                   current settings (dict)
+    to_numpy(array), array_module(array)            helpers for code that needs NumPy arrays
+
+    fusion = True: consecutive uncontrolled single-qubit gates on the same qubit are multiplied into one
+                   2x2 matrix and applied when the state is next needed (fewer passes over the state vector);
+                   used from FUSION_MIN_QUBITS qubits (on small registers the bookkeeping costs more than it saves)
+
+The backend is a global setting: create circuits after choosing it. Circuits created with the CuPy backend keep
+their amplitudes on the GPU; the core modules (Qgates, Qmeas, Qwave) work on them, other sub-packages expect
+NumPy arrays (use to_numpy or set_backend('numpy')).
+"""
+import os
+import numpy as np
+from concurrent.futures import ThreadPoolExecutor
+
+_STATE = {'name': 'numpy', 'threads': 1, 'fusion': False, 'xp': np}
+FUSION_MIN_QUBITS = 12
+_POOL = {'executor': None, 'size': 0}
+
+def set_backend(name='numpy', threads=None, fusion=None):
+    """choose the backend: 'numpy' (default), 'numba' (compiled, multithreaded) or 'cupy' (NVIDIA GPU)"""
+    name = str(name).lower()
+    if name not in ('numpy', 'numba', 'cupy'):
+        raise ValueError("backend must be 'numpy', 'numba' or 'cupy'")
+    xp = np
+    if name == 'numba':
+        try:
+            import numba
+        except ImportError:
+            raise ImportError("the 'numba' backend needs Numba: pip install numba")
+        from Qsun import Qcompiled          # compiles the kernels on first use
+        threads = numba.config.NUMBA_NUM_THREADS if threads is None else int(threads)
+        numba.set_num_threads(max(1, min(threads, numba.config.NUMBA_NUM_THREADS)))
+        threads = numba.get_num_threads()
+    elif name == 'cupy':
+        try:
+            import cupy
+        except ImportError:
+            raise ImportError("the 'cupy' backend needs CuPy and an NVIDIA GPU with CUDA: pip install cupy-cuda12x")
+        if cupy.cuda.runtime.getDeviceCount() < 1:
+            raise RuntimeError("the 'cupy' backend needs an NVIDIA GPU")
+        xp = cupy
+        threads = 1
+    else:
+        threads = 1 if threads is None else max(1, int(threads))
+    _STATE.update({'name': name, 'threads': threads, 'xp': xp,
+                   'fusion': (name != 'numpy') if fusion is None else bool(fusion)})
+    return get_backend()
+
+def get_backend():
+    """current backend settings"""
+    return {k: v for k, v in _STATE.items() if k != 'xp'}
+
+def array_module(array):
+    """numpy, or cupy for CuPy arrays"""
+    module = type(array).__module__
+    if module.startswith('cupy'):
+        import cupy
+        return cupy
+    return np
+
+def to_numpy(array):
+    """copy a CuPy array to the CPU (NumPy arrays are returned unchanged)"""
+    return array.get() if array_module(array) is not np else np.asarray(array)
+
+def zeros(size, dtype):
+    """new state vector on the device of the current backend"""
+    return _STATE['xp'].zeros(size, dtype=dtype)
+
+def threads():
+    return _STATE['threads'] if _STATE['name'] == 'numpy' else 1
+
+def for_blocks(function, blocks):
+    """run function(block) for every block, on a thread pool when the NumPy backend has threads > 1
+    (NumPy releases the GIL inside its array operations, so the blocks really run in parallel)"""
+    n = threads()
+    if n <= 1 or len(blocks) < 2:
+        for block in blocks:
+            function(block)
+        return
+    if _POOL['executor'] is None or _POOL['size'] != n:
+        if _POOL['executor'] is not None:
+            _POOL['executor'].shutdown(wait=False)
+        _POOL['executor'], _POOL['size'] = ThreadPoolExecutor(max_workers=n), n
+    list(_POOL['executor'].map(function, blocks))
+
+def cpu_count():
+    return os.cpu_count() or 1

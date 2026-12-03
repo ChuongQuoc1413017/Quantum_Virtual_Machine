@@ -8,13 +8,14 @@ import numpy as np
 import math
 from Qsun.Qwave import basis_states
 from Qsun.Qgates import _amplitude, _check, _split, _slice
+from Qsun.Qbackend import to_numpy, array_module
 
 """
 Updated on Thursday Dec 03, 2026: vectorized with NumPy (no loop over the 2**n basis states)
 """
 def measure_all(wavefunction, n_samples):
     """Make a measurement on quibits"""
-    probs = np.asarray(wavefunction.probabilities(), dtype=np.float64)
+    probs = np.asarray(to_numpy(wavefunction.probabilities()), dtype=np.float64)
     inds = np.random.choice(len(wavefunction.amplitude), n_samples, p=probs/np.sum(probs))
     inds, counts = np.unique(inds, return_counts=True)
     if getattr(wavefunction, '_state', None) is not None:
@@ -29,7 +30,8 @@ def _prob_0(wavefunction, n):
     _check(qubit_num, n)
     view, axis = _split(amplitude, qubit_num, [n])
     a_0 = _slice(view, axis, {n: 0})
-    return np.vdot(a_0, a_0).real, view, axis
+    xp = array_module(a_0)
+    return float(xp.vdot(a_0, a_0).real), view, axis
 
 def measure_one(wavefunction, n):
     """return a probability of |0> and |1> of qubit n"""
@@ -64,26 +66,27 @@ def pauli_expectation(wavefunction, qubit_idx, pauli_type):
         raise TypeError("Index is out of range")
 
     expectation = 0.0
+    xp = array_module(amplitude)
     view, axis = _split(amplitude, qubit_num, [qubit_idx])
     a_0 = _slice(view, axis, {qubit_idx: 0})
     a_1 = _slice(view, axis, {qubit_idx: 1})
 
     if pauli_type == 'X':
         # <X> = 2 Re sum conj(a_0) a_1, where a_1 is a_0 with flipped bit at qubit_idx
-        expectation = 2 * np.vdot(a_0, a_1).real
+        expectation = 2 * xp.vdot(a_0, a_1).real
 
     elif pauli_type == 'Y':
         # <Y> = 2 Re sum -i conj(a_0) a_1 = 2 Im sum conj(a_0) a_1
-        expectation = 2 * np.vdot(a_0, a_1).imag
+        expectation = 2 * xp.vdot(a_0, a_1).imag
 
     elif pauli_type == 'Z':
         # <Z> = P(|0>) - P(|1>)
-        expectation = np.vdot(a_0, a_0).real - np.vdot(a_1, a_1).real
+        expectation = xp.vdot(a_0, a_0).real - xp.vdot(a_1, a_1).real
 
     else:
         raise TypeError("pauli_type must be 'X', 'Y' or 'Z'")
 
-    return expectation
+    return float(expectation)
 
 """ 
 Updated on Thursday Dec 03, 2026
@@ -98,7 +101,7 @@ def register_probabilities(wavefunction, qubits):
     marginal = probs.sum(axis=others) if others else probs
     order = sorted(qubits)
     marginal = marginal.transpose([order.index(q) for q in qubits])
-    return marginal.reshape(-1)
+    return to_numpy(marginal.reshape(-1))
 
 def measure_register(wavefunction, qubits, n_samples):
     """measure only the given qubits n_samples times, return (bitstrings, counts)"""
@@ -113,18 +116,19 @@ def pauli_string_expectation(wavefunction, pauli_string):
     qubit_num = wavefunction.qubit_num
     if len(pauli_string) != qubit_num:
         raise TypeError("The Pauli string must have one character per qubit")
+    xp = array_module(amplitude)
     psi = amplitude.reshape([2]*qubit_num)
     flip = tuple(q for q, p in enumerate(pauli_string) if p in 'XY')
-    phi = np.array(np.flip(psi, axis=flip) if flip else psi)    # X and Y flip the bit
+    phi = (xp.flip(psi, axis=flip) if flip else psi).copy()     # X and Y flip the bit
     for q, p in enumerate(pauli_string):
         if p == 'I' or p == 'X':
             continue
         shape = [1]*qubit_num
         shape[q] = 2
         if p == 'Z':
-            phi *= np.array([1, -1]).reshape(shape)
+            phi *= xp.asarray([1, -1]).reshape(shape)
         elif p == 'Y':
-            phi *= np.array([-1j, 1j]).reshape(shape)                # Y = [[0, -i], [i, 0]]
+            phi *= xp.asarray([-1j, 1j]).reshape(shape)              # Y = [[0, -i], [i, 0]]
         else:
             raise TypeError("Pauli string must only contain I, X, Y, Z")
-    return float(np.vdot(psi, phi).real)
+    return float(xp.vdot(psi, phi).real)

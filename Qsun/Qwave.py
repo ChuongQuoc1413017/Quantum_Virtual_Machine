@@ -31,9 +31,23 @@ class Wavefunction(object):
         """states = None means the computational basis |0...0>, ..., |1...1>,
         it is only built when someone asks for it (saves memory for many qubits)"""
         self._state = states
-        self.amplitude = amplitude_vector
+        self._pending = {}             # fused single-qubit gates not applied yet {qubit: 2x2 matrix}
+        self._amp = amplitude_vector
         self.visual = []
         self.noise = None              # a Qsun.Qnoise.NoiseModel: errors after every gate (trajectories)
+
+    @property
+    def amplitude(self):
+        """the 2^n amplitudes (pending fused gates are applied first, see Qsun.Qbackend)"""
+        if self._pending:
+            from Qsun.Qgates import _flush
+            _flush(self)
+        return self._amp
+
+    @amplitude.setter
+    def amplitude(self, amplitude_vector):
+        self._pending = {}
+        self._amp = amplitude_vector
 
     """
     Updated on Thursday Dec 03, 2026
@@ -41,12 +55,12 @@ class Wavefunction(object):
     @property
     def qubit_num(self):
         """number of qubits of the wavefunction"""
-        return len(self.amplitude).bit_length() - 1
+        return len(self._amp).bit_length() - 1
 
     @property
     def state(self):
         """basis states as bitstrings, created lazily from the amplitude size"""
-        if self._state is None or len(self._state) != len(self.amplitude):
+        if self._state is None or len(self._state) != len(self._amp):
             self._state = basis_states(self.qubit_num)
         return self._state
 
@@ -56,7 +70,9 @@ class Wavefunction(object):
 
     def probabilities(self):
         """returns a dictionary of associated probabilities."""
-        return np.abs(self.amplitude) ** 2
+        from Qsun.Qbackend import array_module
+        amplitude = self.amplitude
+        return array_module(amplitude).abs(amplitude) ** 2
 
     def print_state(self):
         """represent a quantum state in bra-ket notations"""

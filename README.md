@@ -6,6 +6,7 @@
 
 ## What's new in Qsun 2.0
 - **Up to ~100× faster.** Every gate is a vectorized NumPy operation applied **in place**. Gates no longer loop over the 2ⁿ basis states in Python.
+- **Faster backends, same API.** `set_backend('numba')` runs compiled Numba kernels on all CPU cores and fuses consecutive single-qubit gates. It is about 5× faster than the NumPy backend at 22–26 qubits and on par with Qiskit Aer. `set_backend('cupy')` keeps the state vector on an NVIDIA GPU. Your circuit code does not change.
 - **More qubits.** The list of 2ⁿ basis bitstrings is no longer stored, so the only big object is the state vector. Qsun 2.0 simulates about **28 qubits** on a 16 GB laptop (29 with `complex64`). Qsun 1.x ran out of memory at about 25 qubits.
 - **Three new sub-packages:**
   - `Qsun.Qalgorithms`: QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo
@@ -25,7 +26,7 @@
 - **Same results.** All 1.x functions keep their names and arguments and return the same results (up to about 1e-15).
 
 ## Features
-- **Only one dependency:** NumPy.
+- **Only one dependency:** NumPy. Numba (compiled, multithreaded kernels) and CuPy (NVIDIA GPU) are optional.
 - **Gates:** `H, X, Y, Z, S, T, Xsquare, RX, RY, RZ, Phase, CNOT, CCNOT, OR, CRX, CRY, CRZ, CPhase, SWAP, CSWAP, ISWAP, SISWAP, Unitary, CUnitary, Permutation, Diagonal`.
 - **Noise (`Qsun.Qnoise`):**
   - Kraus channels: bit and phase flip, Pauli, depolarizing, amplitude and phase damping, T1/T2 thermal relaxation, coherent errors.
@@ -51,6 +52,8 @@
 ## Package structure
 | Module | Content |
 |---|---|
+| `Qsun/Qbackend.py` | **New in 2.0:** backend choice (`set_backend`): NumPy, Numba or CuPy, threads and gate fusion |
+| `Qsun/Qcompiled.py` | **New in 2.0:** compiled Numba kernels used by the `'numba'` backend |
 | `Qsun/Qwave.py` | `Wavefunction` class: amplitudes, probabilities, bra-ket printing |
 | `Qsun/Qvisual.py` | Circuit drawing: text (`visual_circuit`, `circuit_text`) and matplotlib (`draw`) |
 | `Qsun/Qcircuit.py` | `Qubit(n)` creates \|0...0⟩; `Walk_Qubit` creates the initial state for quantum walks |
@@ -75,7 +78,14 @@ git clone https://github.com/ChuongQuoc1413017/Quantum_Virtual_Machine.git
 ```bash
 pip install numpy
 ```
-Then run your scripts from the repository folder, or add that folder to your `PYTHONPATH`. To check the version:
+Optional, for the faster backends (see [Backends](#backends-compiled-kernels-threads-and-gpu)):
+```bash
+pip install numba
+```
+```bash
+pip install cupy-cuda12x
+```
+The second one needs an NVIDIA GPU with CUDA 12. Then run your scripts from the repository folder, or add that folder to your `PYTHONPATH`. To check the version:
 ```python
 import Qsun
 print(Qsun.__version__)     # 2.0.0
@@ -144,6 +154,28 @@ print(pauli_expectation(circuit, 0, 'Z'))
 
 circuit = Qubit(28, dtype=np.complex64)  # single precision: half the memory
 ```
+
+### Backends: compiled kernels, threads and GPU
+The gate API is the same for every backend. Choose the backend once, before you create circuits:
+```python
+from Qsun.Qbackend import set_backend, get_backend, to_numpy
+
+set_backend('numba')                       # compiled kernels on all CPU cores + gate fusion
+set_backend('numba', threads=4)            # limit the number of threads
+set_backend('numpy', threads=8)            # NumPy, with large registers split over a thread pool
+set_backend('cupy')                        # state vector on an NVIDIA GPU (CuPy arrays)
+set_backend('numpy')                       # back to the default
+print(get_backend())                       # {'name': 'numpy', 'threads': 1, 'fusion': False}
+```
+| Backend | Needs | What it does |
+|---|---|---|
+| `'numpy'` (default) | NumPy | In-place NumPy kernels. With `threads > 1`, large registers are split into blocks processed by a thread pool. |
+| `'numba'` | `pip install numba` | Compiled kernels: multithreaded (`numba.prange`) from 2¹⁴ amplitudes, serial below. Gates with controls only visit the amplitudes where the controls are set (2ⁿ⁻ᶜ work instead of 2ⁿ). The first run compiles the kernels; they are cached on disk after that. |
+| `'cupy'` | an NVIDIA GPU and `pip install cupy-cuda12x` | The amplitudes stay on the GPU. `Qgates`, `Qmeas` and `Qwave` work on them, and samples are returned as NumPy arrays. |
+
+- **Gate fusion** (`fusion=True`, the default for `'numba'` and `'cupy'`): consecutive single-qubit gates on the same qubit are multiplied into one 2×2 matrix. That matrix is applied when the state is next needed, for example when you read `circuit.amplitude`, measure, or apply a controlled or multi-qubit gate. This means fewer passes over the state vector. Fusion is used from 12 qubits on, because on smaller registers the bookkeeping costs more than it saves.
+- **Other sub-packages** (`Qalgorithms`, `Qml`, ...) expect NumPy arrays. Use `to_numpy(circuit.amplitude)` with the CuPy backend, or switch back with `set_backend('numpy')`.
+- The CuPy backend has been checked with a CPU stand-in for CuPy. It has not been run on a real NVIDIA GPU, because the benchmark machine has none.
 
 ### General gates
 ```python
@@ -394,6 +426,15 @@ Benchmark: one layer of `H`, `RY` and `RZ` on every qubit plus a CNOT chain, the
 | 24 | 95 | ~10 min (estimated) | 3.6 s |
 | 28 | 111 | out of memory | 94 s (48 s with `complex64`) |
 
+**Backends** (benchmark: 4 layers of `RY`, `RZ` and a CNOT chain, 10-core Apple M4; time in seconds):
+
+| Qubits | NumPy | NumPy, 10 threads | Numba, 1 thread | Numba, 10 threads | Numba, 10 threads + fusion | Qiskit Aer 0.18 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 20 | 0.36 | 0.26 | 0.17 | 0.069 | **0.051** | 0.062 |
+| 22 | 2.04 | 1.28 | 0.77 | 0.30 | **0.19** | 0.23 |
+| 24 | 9.30 | 5.93 | 3.42 | 1.83 | **1.23** | 1.33 |
+| 26 | 39.9 | 36.5 | 20.4 | 11.9 | **7.8** | 9.6 |
+
 Small variational circuits are also faster: a 4-qubit encoding circuit takes 0.09 ms in 2.0, against 0.16 ms in 1.x. The memory needed is 16 · 2ⁿ bytes with `complex` (8 · 2ⁿ with `complex64`). For example, 28 qubits need 4 GB.
 
 ## Upgrading from Qsun 1.x
@@ -406,6 +447,11 @@ Your 1.x code runs unchanged. Keep these points in mind:
 ## Changelog
 - **2.0.0 (Dec 2026)**
   - Vectorized, in-place NumPy kernels for all gates and measurements, and for `Qdata` and `Qkernels`.
+  - New `Qsun.Qbackend` with `set_backend('numpy' | 'numba' | 'cupy', threads, fusion)`:
+    - optional compiled Numba kernels (`Qsun/Qcompiled.py`), multithreaded for large registers, with control-aware loops;
+    - gate fusion of single-qubit gates;
+    - multithreading for the NumPy backend;
+    - GPU state vectors with CuPy through the same API.
   - The basis bitstrings are built only when needed. Added `Qubit(n, dtype=...)` and `wavefunction.qubit_num`.
   - New gates `Unitary`, `CUnitary` and `Permutation`. New measurements `register_probabilities` and `measure_register`.
   - New sub-package `Qsun.Qalgorithms`: QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo (amplitude estimation).
