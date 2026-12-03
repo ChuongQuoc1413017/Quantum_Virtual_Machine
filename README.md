@@ -12,6 +12,11 @@
   - `Qsun.Qoptimization`: VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing and the Quantum Walk Optimization Algorithm
   - `Qsun.Qml`: quantum kernels, QSVM, QNN, Quantum PCA and quantum reservoir computing
   - `Qsun.Qnoise`: noise models (Kraus channels, T1/T2 relaxation, readout errors), noisy simulation with quantum trajectories or exact density matrices, and error mitigation
+  - `Qsun.Qfinance`: quantum finance applications, each in its own sub-package:
+    - option pricing
+    - portfolio optimization
+    - market risk (VaR, CVaR)
+    - credit risk
   - `Qsun.Qanalysis`: algorithm analysis with quantum resource theory (entanglement, coherence, magic) and quantum complexity theory (T-count, classical simulation cost, query complexity, scaling, barren plateaus)
 - **General gates.** `Unitary` and `CUnitary` apply any matrix to any set of qubits. `Permutation` applies classical reversible functions, and `Diagonal` applies a phase to every basis state.
 - **New measurements.** `register_probabilities` and `measure_register` measure only some of the qubits, and `pauli_string_expectation` gives ⟨P⟩ for any Pauli string such as `'XZIY'`.
@@ -34,6 +39,9 @@
 - **Quantum algorithms:** QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo.
 - **Quantum optimization:** VQE, QAOA, QUBO problems, Grover Adaptive Search, quantum annealing and QWOA.
 - **Quantum machine learning:** QSVM, QNN, quantum kernel ridge regression, Quantum PCA and quantum reservoir computing.
+- **Finance (`Qsun.Qfinance`):**
+  - Option pricing (European, digital, basket) and market and credit risk (expected loss, VaR, CVaR), all with amplitude estimation.
+  - Markowitz portfolio optimization with QAOA, QWOA, CVaR-VQE and Grover Adaptive Search.
 - **Algorithm analysis:**
   - Entanglement, coherence and magic (stabilizer Rényi entropy) of states.
   - Gate counts, depth and T-count of circuits.
@@ -56,6 +64,7 @@
 | `Qsun/Qoptimization/` | **New in 2.0:** quantum optimization algorithms |
 | `Qsun/Qml/` | **New in 2.0:** quantum machine learning algorithms |
 | `Qsun/Qnoise/` | **New in 2.0:** noise models, noisy simulation and error mitigation |
+| `Qsun/Qfinance/` | **New in 2.0:** finance applications, one sub-package each (`Qoption_pricing`, `Qportfolio`, `Qrisk`, `Qcredit_risk`) |
 | `Qsun/Qanalysis/` | **New in 2.0:** resource-theory and complexity-theory analysis of algorithms |
 | `examples/` | Jupyter notebooks with step-by-step examples |
 
@@ -289,6 +298,46 @@ zne = zero_noise_extrapolation(lambda m: density_matrix(bell, m).expectation('ZZ
 print(zne['unmitigated'], '->', zne['mitigated'])                       # mitigated value close to the ideal 1
 ```
 
+## Finance (`Qsun.Qfinance`)
+Each application is its own sub-package. They share two modules:
+- `Qdistributions`: discretized log-normal, normal and correlated distributions.
+- `Qestimation`: amplitude estimation alongside a classical Monte Carlo baseline.
+
+| Sub-package | Main classes | Application | Quantum method |
+|---|---|---|---|
+| `Qfinance.Qoption_pricing` | `EuropeanOption`, `BasketOption`, `black_scholes` | European call, put and digital options, and basket options on two correlated assets | Amplitude estimation, about 1/M error vs 1/√M for Monte Carlo |
+| `Qfinance.Qportfolio` | `PortfolioOptimizer`, `markowitz_qubo`, `random_market`, `returns_from_prices` | Markowitz mean-variance selection of exactly B assets, efficient frontier | QAOA (penalty), QWOA (walk on the feasible portfolios), CVaR-VQE, Grover Adaptive Search |
+| `Qfinance.Qrisk` | `RiskAnalysis`, `portfolio_loss_distribution` | Expected loss, CDF, Value at Risk (bisection) and CVaR of a loss distribution | Amplitude estimation |
+| `Qfinance.Qcredit_risk` | `CreditRiskAnalysis` | Loss of a loan portfolio under the Gaussian conditional-independence (Vasicek) model | Amplitude estimation |
+
+```python
+from Qsun.Qfinance.Qoption_pricing import EuropeanOption
+from Qsun.Qfinance.Qportfolio import PortfolioOptimizer, random_market
+from Qsun.Qfinance.Qrisk import RiskAnalysis, portfolio_loss_distribution
+from Qsun.Qfinance.Qcredit_risk import CreditRiskAnalysis
+
+option = EuropeanOption(S0=100, K=105, r=0.05, sigma=0.25, T=0.5, kind='call', n_qubits=4)
+print(option.quantum_price(n_count=9))        # price, exact price on the grid, Black-Scholes, error bound, oracle calls
+print(option.classical_price(n_samples=511))  # Monte Carlo with the same budget is about 10x less accurate
+
+mu, sigma = random_market(6, seed=4)
+portfolio = PortfolioOptimizer(mu, sigma, risk_factor=0.5, budget=3)
+print(portfolio.solve_exact()['selection'], portfolio.solve_qwoa(p=3)['selection'], portfolio.solve_vqe()['selection'])
+
+losses, probabilities = portfolio_loss_distribution([0.5, 0.3, 0.2], mu[:3], sigma[:3, :3], value=1000, n_qubits=5)
+risk = RiskAnalysis(losses, probabilities)
+print(risk.var_quantum(alpha=0.95, n_count=9), risk.cvar(0.95))
+
+credit = CreditRiskAnalysis(default_probabilities=[0.15, 0.25, 0.1, 0.2], sensitivities=[0.1, 0.05, 0.2, 0.15],
+                            loss_given_default=[1, 2, 1.5, 1], n_z=3)
+print(credit.expected_loss_quantum(n_count=8), credit.var_quantum(0.95, n_count=9))
+```
+
+Notes:
+- **Distribution loading is exact here.** On hardware it needs a state-preparation circuit (Grover–Rudolph or a quantum GAN). The payoff and comparator rotations are applied as exact controlled rotations.
+- **Grid errors.** The quantum algorithms estimate the value on the discretized grid. That value approaches Black–Scholes as the grid gets finer and wider (`n_qubits`, `n_std`).
+- **VaR far in the tail.** Neighbouring loss levels can have CDF values closer together than the precision of amplitude estimation, so VaR can come out one grid level away from the exact value.
+
 ## Algorithm analysis (`Qsun.Qanalysis`)
 Quantum algorithms are powered by **resources** (entanglement, coherence and magic, i.e. non-stabilizerness), and their value is measured by **complexity**: how much they cost compared with the best classical method. This sub-package measures both.
 
@@ -332,6 +381,7 @@ print(barren_plateau_scan([2, 4, 6], cost='global', n_samples=100)['variance']) 
 | [`examples/Quantum_Optimization_Qsun.ipynb`](examples/Quantum_Optimization_Qsun.ipynb) | VQE (Heisenberg chain), Max-Cut with QAOA, constrained portfolio selection with QWOA, number partitioning with Grover Adaptive Search, quantum annealing |
 | [`examples/Quantum_ML_Qsun.ipynb`](examples/Quantum_ML_Qsun.ipynb) | Quantum kernels and feature-map choice, QSVC, QNN (classification and regression), Quantum PCA, quantum reservoir computing (memory capacity, NARMA2) |
 | [`examples/Quantum_Analysis_Qsun.ipynb`](examples/Quantum_Analysis_Qsun.ipynb) | Resource and complexity analysis: entanglement (area vs volume law, Shor's registers), coherence and magic, T-count, classical-simulation cost, query complexity, measured scaling of Grover Adaptive Search, expressibility and barren plateaus |
+| [`examples/Quantum_Finance_Qsun.ipynb`](examples/Quantum_Finance_Qsun.ipynb) | Quantum finance: loading price distributions, option pricing (quantum vs classical error, basket options), portfolio optimization and the efficient frontier, VaR and CVaR, credit risk with correlated defaults |
 
 ## Performance (Qsun 1.x vs 2.0)
 Benchmark: one layer of `H`, `RY` and `RZ` on every qubit plus a CNOT chain, then ⟨Z⟩. Run on a 10-core Apple laptop with 16 GB of RAM.
@@ -366,9 +416,14 @@ Your 1.x code runs unchanged. Keep these points in mind:
     - Simulation by quantum trajectories or exact density matrices.
     - Readout mitigation and zero-noise extrapolation.
   - Gates log their matrix data, so any circuit can be replayed on a density matrix.
+  - New sub-package `Qsun.Qfinance`, with one sub-package per application:
+    - `Qoption_pricing`: European and basket options.
+    - `Qportfolio`: Markowitz with QAOA, QWOA, CVaR-VQE and GAS.
+    - `Qrisk`: VaR and CVaR.
+    - `Qcredit_risk`.
   - New sub-package `Qsun.Qanalysis`: entanglement, coherence and magic measures, circuit resource counting (T-count, depth), classical-simulation cost, query complexity, complexity profiles, scaling fits, expressibility and barren-plateau analysis.
   - New circuit drawings (`Qsun/Qvisual.py`): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (`draw()`). Gates record their angles, and `S` and `T` now appear as a single gate.
-  - New example notebooks in `examples/`: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning and algorithm analysis.
+  - New example notebooks in `examples/`: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning, algorithm analysis and quantum finance.
 - **1.x (2021 – Jan 2026)**
   - Jan 2026: new data encodings (`YZ_CX`, `HighDim`, `HZY_CZ`, `Chebyshev`, `ZFeatureMap`, `ZZFeatureMap`, ...).
   - Dec 2025: `ISWAP`, `SISWAP`, Hadamard test, many-body correlators and entanglement entropy.
