@@ -13,6 +13,7 @@
   - `Qsun.Qml`: quantum kernels, QSVM, QNN, Quantum PCA and quantum reservoir computing
 - **General gates.** `Unitary` and `CUnitary` apply any matrix to any set of qubits. `Permutation` applies classical reversible functions, and `Diagonal` applies a phase to every basis state.
 - **New measurements.** `register_probabilities` and `measure_register` measure only some of the qubits, and `pauli_string_expectation` gives ⟨P⟩ for any Pauli string such as `'XZIY'`.
+- **Better circuit drawings.** `visual_circuit()` packs gates into columns, shows angles (as multiples of π where possible), uses proper control, target and swap symbols, and wraps long circuits. The new `draw()` makes a matplotlib figure.
 - **Faster analysis tools.** `Qdata` (n-body correlators, reduced density matrices) and `Qkernels` (swap and Hadamard tests) are vectorized too.
 - **Same results.** All 1.x functions keep their names and arguments and return the same results (up to about 1e-15).
 
@@ -31,7 +32,8 @@
 ## Package structure
 | Module | Content |
 |---|---|
-| `Qsun/Qwave.py` | `Wavefunction` class: amplitudes, probabilities, bra-ket printing, circuit drawing |
+| `Qsun/Qwave.py` | `Wavefunction` class: amplitudes, probabilities, bra-ket printing |
+| `Qsun/Qvisual.py` | Circuit drawing: text (`visual_circuit`, `circuit_text`) and matplotlib (`draw`) |
 | `Qsun/Qcircuit.py` | `Qubit(n)` creates \|0...0⟩; `Walk_Qubit` creates the initial state for quantum walks |
 | `Qsun/Qgates.py` | Quantum gates, general unitaries and noise channels |
 | `Qsun/Qmeas.py` | Measurement and expectation values |
@@ -75,6 +77,36 @@ print(measure_all(circuit, 1000))        # (array(['00', '11']), counts)
 print(pauli_expectation(circuit, 0, 'Z'))
 circuit.visual_circuit()                 # draw the circuit
 ```
+
+### Circuit visualization
+```python
+from Qsun.Qgates import RZ, CPhase, SWAP
+
+circuit = Qubit(3)
+H(circuit, 0)
+CNOT(circuit, 0, 1)
+RY(circuit, 2, np.pi/2)
+CPhase(circuit, 1, 2, np.pi/4)
+SWAP(circuit, 0, 2)
+
+circuit.visual_circuit()                 # text drawing (unicode)
+circuit.visual_circuit(style='ascii', compact=False)
+text = circuit.circuit_text()            # the same drawing as a string
+fig = circuit.draw(title='my circuit')   # matplotlib figure (needs matplotlib)
+fig.savefig('circuit.png', dpi=200)
+```
+```
+|Q_0> : ─────H─────●──────────×──M
+                   │          │
+|Q_1> : ───────────⊕────●─────┼──M
+                        │     │
+|Q_2> : ──RY(π/2)─────P(π/4)──×──M
+```
+Options:
+- `compact`: put gates on different qubits in the same column.
+- `style`: `'unicode'` or `'ascii'`.
+- `measure`: draw the final `M` on every qubit.
+- `max_width`: wrap long circuits (`None` turns wrapping off).
 
 ### Large circuits
 ```python
@@ -242,6 +274,7 @@ Your 1.x code runs unchanged. Keep these points in mind:
   - New sub-package `Qsun.Qoptimization`: Hamiltonian tools, optimizers (parameter shift, Adam, SPSA), VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing and QWOA.
   - New sub-package `Qsun.Qml`: quantum kernel methods, QSVC, QNN, QPCA and quantum reservoir computing.
   - New gate `Diagonal` and new measurement `pauli_string_expectation`.
+  - New circuit drawings (`Qsun/Qvisual.py`): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (`draw()`). Gates record their angles, and `S` and `T` now appear as a single gate.
   - New example notebooks in `examples/`: VQE, quantum algorithms, quantum optimization and quantum machine learning.
 - **1.x (2021 – Jan 2026)**
   - Jan 2026: new data encodings (`YZ_CX`, `HighDim`, `HZY_CZ`, `Chebyshev`, `ZFeatureMap`, `ZZFeatureMap`, ...).

@@ -22,7 +22,7 @@ def function_oracle(wavefunction, f):
     if np.any((values != 0) & (values != 1)):
         raise TypeError("f must return 0 or 1")
     amplitude[values == 1] *= -1
-    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['O'])
+    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['Oracle'])
 
 def deutsch_jozsa(qubit_num, f):
     """return ('constant' or 'balanced', wavefunction)"""

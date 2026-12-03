@@ -25,7 +25,7 @@ def phase_oracle(wavefunction, marked):
     """Oracle: flip the sign of the marked basis states"""
     amplitude = _amplitude(wavefunction)
     amplitude[_to_index(marked, wavefunction.qubit_num)] *= -1
-    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['O'])
+    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['Oracle'])
 
 def diffusion(wavefunction):
     """Grover diffusion 2|s><s| - I = H^n (2|0><0| - I) H^n, i.e. inversion about the mean"""
@@ -33,7 +33,7 @@ def diffusion(wavefunction):
     mean = np.mean(amplitude)
     amplitude *= -1
     amplitude += 2*mean
-    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['D'])
+    (wavefunction.visual).append(list(range(wavefunction.qubit_num)) + ['Diffusion'])
 
 def optimal_iterations(qubit_num, n_marked):
     """number of Grover iterations which maximizes the success probability"""

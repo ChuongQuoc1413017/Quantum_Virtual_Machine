@@ -65,104 +65,22 @@ class Wavefunction(object):
             string += ' + ' + str(self.amplitude[i]) + '|' + states[i] + '>'
         return string
     
-    def visual_circuit(self):
-        """Visualization of a ciruict"""
-        n = self.qubit_num
-        a = self.visual
-        b = [[]]*(2*n)
-        for i in range(2*n):
-            b[i] = [0]*len(a)
+    def visual_circuit(self, compact=True, style='unicode', measure=True, max_width=100):
+        """Visualization of a circuit (text)
+        Updated on Thursday Dec 03, 2026:
+            compact   : put gates acting on different qubits in the same column
+            style     : 'unicode' (box-drawing characters) or 'ascii'
+            measure   : draw the final measurement M on every qubit
+            max_width : wrap long circuits into blocks of at most max_width characters (None: no wrap)"""
+        from Qsun.Qvisual import text_circuit
+        print(text_circuit(self.visual, self.qubit_num, compact, style, measure, max_width))
 
-        for i in range(n):
-            for j in range(len(a)):
-                if i in a[j]:    
-                    if ('RX' in a[j]) or ('RY' in a[j]) or ('RZ' in a[j]):
-                        b[2*i][j] = 1.5
-                    elif ('CRX' in a[j]) or ('CRY' in a[j]) or ('CRZ' in a[j]):
-                        b[2*i][j] = 2.5
-                    elif ('CX' in a[j]) or ('SWAP' in a[j]):
-                        b[2*i][j] = 3
-                    elif ('CP' in a[j]):
-                        b[2*i][j] = 3.5
-                    elif ('CCX' in a[j]):
-                        b[2*i][j] = 4
-                    elif ('CSWAP' in a[j]):
-                        b[2*i][j] = 5
-                    else:
-                        b[2*i][j] = 1
+    def circuit_text(self, compact=True, style='unicode', measure=True, max_width=100):
+        """the text drawing of visual_circuit as a string"""
+        from Qsun.Qvisual import text_circuit
+        return text_circuit(self.visual, self.qubit_num, compact, style, measure, max_width)
 
-        for j in range(len(a)):
-            # vertical line between the qubits of every multi-qubit gate (Updated on Thursday Dec 03, 2026)
-            qubits = [x for x in a[j] if not isinstance(x, str)]
-            if len(qubits) > 1:
-                for i in range(2*min(qubits)+1, 2*max(qubits), 2):
-                    b[i][j] = 2
-
-        string_out = [[]]*(2*n)
-        for i in range(2*n):
-            string_out[i] = []
-
-        for i in range(n):
-            out = ''
-            if i < 10:
-                out += '|Q_'+str(i)+'> : '
-            else:
-                out += '|Q_'+str(i)+'>: '
-            space = ' '*len(out)
-            string_out[2*i].append(out)
-            string_out[2*i+1].append(space)
-
-            out = ''
-            space = ''
-            for j in range(len(a)):
-
-                if b[2*i][j] == 0:
-                    out += '---'
-
-                if b[2*i][j] == 1:
-                    out += (a[j][-1][:2] + '--')[:3]
-
-                if b[2*i][j] == 1.5:
-                    out += a[j][-2] + '-'
-
-                if b[2*i][j] == 2.5:
-                    if i == a[j][0]:
-                        out += 'o--'
-                    elif i == a[j][1]:
-                        out += a[j][-2][1:] + '-'
-
-                if b[2*i][j] == 3:
-                    if i == a[j][0]:
-                        out += 'o--'
-                    elif i == a[j][1]:
-                        out += 'x--'
-
-                if b[2*i][j] == 3.5:
-                    if i == a[j][0]:
-                        out += 'o--'
-                    elif i == a[j][1]:
-                        out += a[j][-2][1] + '--'
-
-                if b[2*i][j] == 4:
-                    if i == a[j][0] or i == a[j][1]:
-                        out += 'o--'
-                    elif i == a[j][2]:
-                        out += 'x--'
-
-                if b[2*i][j] == 5:
-                    if i == a[j][0] or i == a[j][1]:
-                        out += 'x--'
-                    elif i == a[j][2]:
-                        out += 'o--'
-
-
-                if b[2*i+1][j] == 2:
-                    space += '|  '
-                if b[2*i+1][j] == 0:
-                    space += '   '
-
-            string_out[2*i].append(out+'-M')
-            string_out[2*i+1].append(space+'  ')
-
-        for i in string_out:
-            print(i[0]+i[1])
+    def draw(self, compact=True, measure=True, scale=1.0, title=None):
+        """matplotlib drawing of the circuit (needs matplotlib), return the figure"""
+        from Qsun.Qvisual import draw_circuit
+        return draw_circuit(self.visual, self.qubit_num, compact, measure, scale, title)
