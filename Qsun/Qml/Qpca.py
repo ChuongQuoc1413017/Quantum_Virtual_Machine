@@ -62,25 +62,46 @@ class QPCA:
         amplitude = circuit.amplitude.reshape(M, d, d)
         # Updated on Thursday Dec 03, 2026: an eigenvalue between two grid points splits its probability over
         # both outcomes, so peaks are ranked by the probability summed over an outcome and its neighbours
-        # (a peak's total probability is about its eigenvalue); the peak and its tails are then cleared, and
-        # the components are returned sorted by eigenvalue
+        # (a peak's total probability is about its eigenvalue); the components are returned sorted by eigenvalue
+        # Updated on Friday Dec 04, 2026: components were silently dropped when eigenvalues were close
+        # (6 of 30 random datasets at n_count = 8). (1) A peak's tail is now cleared only while the probability
+        # keeps falling (the QPE distribution of one eigenphase decreases monotonically away from its peak),
+        # instead of a fixed +-5 outcomes that also erased a neighbouring peak. (2) Eigenvalues closer than the
+        # resolution share one peak: the post-measurement state of the peak, sum_y A_y A_y^dagger
+        # = sum_k lambda_k P_k(peak) |u_k><u_k|, is diagonal in the principal components, so every eigenvector of
+        # it with weight >= min_weight is a component, and its eigenvalue is the mean outcome weighted by
+        # <u_k| A_y A_y^dagger |u_k>
+        rho_y = np.einsum('yij,ykj->yik', amplitude, amplitude.conj())       # A_y A_y^dagger for every y
         peaks = []
-        for k in range(self.n_components):
+        while True:                                      # every peak, the largest n_components are kept
             smooth = probs + np.roll(probs, 1) + np.roll(probs, -1)
+            smooth[0] = 0
             y = int(np.argmax(smooth))
             if smooth[y] < self.min_weight:
                 break
-            window = [w for w in range(y - 1, y + 2) if 0 < w < M]
-            weights = self.probabilities_[window]
-            estimate = float(np.sum(weights*np.array(window))/np.sum(weights)/(self.tau*M))
-            # post-measurement system state: rho_sys = sum_y A_y A_y^dagger over the peak
-            rho_sys = sum(amplitude[w] @ amplitude[w].conj().T for w in window)
-            vec = np.linalg.eigh(rho_sys)[1][:, -1].real
-            vec = vec[:X.shape[1]]
-            vec = vec/np.linalg.norm(vec)
-            peaks.append((estimate, vec*np.sign(vec[np.argmax(np.abs(vec))])))
-            probs[[w for w in range(y - 5, y + 6) if 0 <= w < M]] = 0          # the peak and its tails
+            window = np.array([w for w in range(y - 1, y + 2) if 0 < w < M])
+            weight, vectors = np.linalg.eigh(rho_y[window].sum(axis=0))
+            for k in np.argsort(weight)[::-1]:
+                if weight[k] < self.min_weight:
+                    break
+                u = vectors[:, k]
+                profile = np.einsum('i,yij,j->y', u.conj(), rho_y[window], u).real
+                estimate = float(profile @ window/profile.sum()/(self.tau*M))
+                vec = u.real if np.linalg.norm(u.real) >= np.linalg.norm(u.imag) else u.imag
+                vec = vec[:X.shape[1]]
+                if np.linalg.norm(vec) < 1e-12 or any(abs(vec @ p[1])/np.linalg.norm(vec) > 0.9 for p in peaks):
+                    continue                                    # padding direction, or tail of a found peak
+                vec = vec/np.linalg.norm(vec)
+                peaks.append((estimate, vec*np.sign(vec[np.argmax(np.abs(vec))])))
+            # clear the peak and its monotone tails
+            left, right = int(window.min()), int(window.max())
+            while left > 1 and probs[left - 1] <= probs[left]:
+                left -= 1
+            while right < M - 1 and probs[right + 1] <= probs[right]:
+                right += 1
+            probs[left:right + 1] = 0
         peaks.sort(key=lambda peak: -peak[0])
+        peaks = peaks[:self.n_components]
         eigenvalues = [peak[0] for peak in peaks]
         components = [peak[1] for peak in peaks]
         self.eigenvalues_ = np.array(eigenvalues)                      # = explained variance ratio

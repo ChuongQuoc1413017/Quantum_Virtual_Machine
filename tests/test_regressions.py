@@ -117,3 +117,59 @@ def test_kraus_trajectories_match_the_density_matrix():
         decays += apply_channel(circuit, amplitude_damping(0.3), [1], rng)
         assert abs(np.linalg.norm(circuit.amplitude) - 1) < 1e-12
     assert abs(decays/2000 - 0.3) < 0.04
+
+def test_bivariate_lognormal_has_exact_marginals():
+    from Qsun.Qfinance import bivariate_lognormal, lognormal_distribution
+    _, p1 = lognormal_distribution(3, 100, 0.05, 0.2, 1)
+    _, p2 = lognormal_distribution(3, 90, 0.05, 0.3, 1)
+    for rho in (0.0, 0.9, -0.7, 1.0, -1.0):
+        g1, g2, P = bivariate_lognormal(3, (100, 90), 0.05, (0.2, 0.3), 1, rho)
+        assert not np.isnan(P).any() and abs(P.sum() - 1) < 1e-12
+        assert np.abs(P.sum(axis=1) - p1).max() < 1e-6 and np.abs(P.sum(axis=0) - p2).max() < 1e-6
+
+def test_qpca_keeps_close_components():
+    from Qsun.Qml import QPCA
+    for seed in (7, 10, 11, 21, 27):
+        rng = np.random.default_rng(seed)
+        X = rng.normal(size=(40, 4))*rng.uniform(0.5, 2, 4)
+        lam, V = np.linalg.eigh(np.cov(X.T))
+        lam, V = lam[::-1]/lam.sum(), V[:, ::-1]
+        model = QPCA(n_components=3, n_count=8).fit(X)
+        assert len(model.eigenvalues_) == 3
+        assert np.abs(model.eigenvalues_ - lam[:3]).max() < 0.03
+        assert min(abs(model.components_[k] @ V[:, k]) for k in range(3)) > 0.95
+
+def test_qnn_uses_every_feature_and_refits():
+    from Qsun.Qml import QNN
+    X = np.random.default_rng(0).uniform(0, 3, (8, 3))
+    y = (X[:, 2] > 1.5).astype(int)
+    model = QNN(n_qubits=2, epochs=1, seed=0).fit(X, y)
+    X2 = X.copy()
+    X2[:, 2] = 0
+    assert not np.allclose(model.decision_function(X), model.decision_function(X2))
+    model = QNN(epochs=1, seed=0).fit(X[:, :2], y)
+    assert model.fit(X, y).n_qubits == 3
+
+def test_grover_iterations_maximize_success():
+    from Qsun.Qalgorithms import optimal_iterations, grover
+    from Qsun.Qanalysis import query_complexity
+    assert optimal_iterations(4, 9) == 0 and query_complexity('grover', N=16, marked=9)['quantum'] == 0
+    assert abs(grover(4, list(range(9))).probabilities()[:9].sum() - 0.5625) < 1e-9
+    assert optimal_iterations(10, 1) == 25
+
+def test_connected_correlator_u4():
+    circuit = Qubit(4)
+    for q in range(4):
+        RY(circuit, q, 0.7)
+    assert abs(Qdata.ConnectedCorrelator(circuit).u4(0, 1, 2, 3)) < 1e-12
+
+def test_hadamard_test_gives_the_overlap():
+    from Qsun.Qwave import Wavefunction
+    from Qsun.Qkernels import hadamard_test
+    rng = np.random.default_rng(1)
+    a, b = (rng.normal(size=4) + 1j*rng.normal(size=4) for _ in range(2))
+    a, b = a/np.linalg.norm(a), b/np.linalg.norm(b)
+    overlap = np.vdot(a, b)
+    assert abs(hadamard_test(Wavefunction(None, a.copy()), Wavefunction(None, b.copy())) - overlap.real) < 1e-12
+    assert abs(hadamard_test(Wavefunction(None, a.copy()), Wavefunction(None, b.copy()), imaginary=True)
+               - overlap.imag) < 1e-12

@@ -160,26 +160,22 @@ class ProjectedQuantumKernel:
 """ 
 Updated on Saturday Dec 6, 2025
 """
-def hadamard_test(wavefunction_1, wavefunction_2):
+def hadamard_test(wavefunction_1, wavefunction_2, imaginary=False):
+    """Re<psi_1|psi_2> (Im<psi_1|psi_2> with imaginary=True) with the Hadamard test
+    ancilla |+>, controlled state preparation (|0>|psi_1> + |1>|psi_2>)/sqrt(2) on one n-qubit register,
+    S^dagger on the ancilla for the imaginary part, H on the ancilla, then <Z_ancilla> = Re (Im) <psi_1|psi_2>
+
+    Updated on Friday Dec 04, 2026: the former CNOT sequence on 2n + 1 qubits implemented neither a Hadamard
+    test nor a swap test and returned neither |<psi_1|psi_2>|^2 nor Re<psi_1|psi_2> (use swap_test for the
+    fidelity |<psi_1|psi_2>|)"""
     amplitude_1 = wavefunction_1.amplitude
     amplitude_2 = wavefunction_2.amplitude
-    qubit_num_1 = wavefunction_1.qubit_num
-    qubit_num_2 = wavefunction_2.qubit_num
-    if qubit_num_1 != qubit_num_2:
+    if wavefunction_1.qubit_num != wavefunction_2.qubit_num:
         raise TypeError('The number of qubits in both states must be equal')
-    n = qubit_num_1
-    total_qubits = 1 + 2*n  
-    # composite state '0' + state_1 + state_2: the first half of the vector
-    amplitude_vector = np.zeros(2**total_qubits, dtype=complex)
-    amplitude_vector[:2**(2*n)] = np.kron(amplitude_1, amplitude_2)
+    # controlled state preparation: ancilla = qubit 0 (most significant), |0> -> psi_1, |1> -> psi_2
+    amplitude_vector = np.concatenate([amplitude_1, amplitude_2]).astype(complex)/np.sqrt(2)
+    if imaginary:
+        amplitude_vector[len(amplitude_1):] *= -1j          # S^dagger on the ancilla
     test = Wavefunction(None, amplitude_vector)
-    H(test, 0)  
-    for i in range(n):
-        control_qubit = 0
-        target1 = i + 1
-        target2 = i + n + 1
-        CNOT(test, control_qubit, target1)
-        CNOT(test, target1, target2)
-        CNOT(test, control_qubit, target1)
-    H(test, 0)   
+    H(test, 0)
     return pauli_expectation(test, 0, 'Z')

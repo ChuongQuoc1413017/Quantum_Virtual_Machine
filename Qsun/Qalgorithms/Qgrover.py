@@ -43,7 +43,15 @@ def optimal_iterations(qubit_num, n_marked):
     """number of Grover iterations which maximizes the success probability"""
     if n_marked < 1:
         raise ValueError("Grover search needs at least one marked item")
-    return int(np.floor(np.pi/4*np.sqrt(2**qubit_num/n_marked)))
+    # Updated on Friday Dec 04, 2026: the success probability after k iterations is sin^2((2k+1) theta),
+    # sin(theta) = sqrt(M/N); floor(pi/4 sqrt(N/M)) is only right for small M/N (N = 16, M = 9 gave 1 iteration
+    # and 0.316 instead of 0 iterations and 0.5625), so k is chosen by maximizing that probability
+    N = 2**qubit_num
+    if n_marked > N:
+        raise ValueError("more marked items than basis states")
+    theta = np.arcsin(np.sqrt(n_marked/N))
+    candidates = np.arange(int(np.floor(np.pi/(4*theta))) + 2)
+    return int(candidates[np.argmax(np.sin((2*candidates + 1)*theta)**2 - 1e-12*candidates)])
 
 def grover(qubit_num, marked, iterations=None):
     """Run Grover's algorithm and return the wavefunction"""

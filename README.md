@@ -487,6 +487,12 @@ Your 1.x code runs unchanged. Keep these points in mind:
     - `EntanglementEntropy.entanglement_entropy((0, 1))` treats a tuple of qubit indices as the subsystem. `register_probabilities` rejects repeated qubits. `QAOA` reports an approximation ratio of 1 for a constant cost.
     - Noisy trajectories are 3–6× faster for Kraus channels (amplitude and phase damping, thermal relaxation): the operator is sampled from the reduced density matrix of the affected qubits, and only that operator is applied.
     - `collapse_one` returns the measured value (0 or 1). New `wavefunction.copy()`.
+    - `bivariate_lognormal` (used by basket options) computes each cell as the mass of a bivariate-normal rectangle. Both marginals are now exact for any correlation, and a correlation of ±1 no longer gives NaN.
+    - `QPCA` no longer drops components whose eigenvalues are close. A peak's tail is cleared only while it keeps falling. Components that share an unresolved peak are separated through the post-measurement state.
+    - `QNN` encodes every feature: feature i goes on qubit i % n_qubits, with alternating RY / RZ rotations beyond n_qubits. A refit on data with a different number of features re-derives `n_qubits`.
+    - `optimal_iterations` and `query_complexity('grover')` choose the number of iterations that maximizes sin²((2k+1)θ). The floor formula was wrong when many items are marked (N = 16, M = 9: 0.316 instead of 0.5625).
+    - `ConnectedCorrelator.u4` subtracts ⟨Zi⟩⟨Zj⟩⟨Zk⟩⟨Zl⟩ once (it added 3×), so a product state gives 0.
+    - `hadamard_test` returns Re⟨ψ₁|ψ₂⟩ (Im with `imaginary=True`). Before, its CNOT circuit returned neither the overlap nor its square.
     - New test suite in `tests/`.
 - **1.x (2021 – Jan 2026)**
   - Jan 2026: new data encodings (`YZ_CX`, `HighDim`, `HZY_CZ`, `Chebyshev`, `ZFeatureMap`, `ZZFeatureMap`, ...).

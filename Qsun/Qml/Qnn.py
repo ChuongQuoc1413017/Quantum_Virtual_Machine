@@ -24,13 +24,17 @@ class QNN:
         """
         Parameters:
         -----------
-        n_qubits : int, default = number of features (feature i is encoded on qubit i % n_features)
+        n_qubits : int, default = number of features (refitting on data with another number of features
+                   re-derives it). Feature i is encoded on qubit i % n_qubits; qubits beyond the number of
+                   features repeat the features (qubit q gets feature q % n_features), and features beyond
+                   n_qubits are encoded on the same qubits with alternating RZ / RY rotations
         n_layers : int, number of trainable layers
         task : 'classification' (binary, output sign of <Z_0>) or 'regression' (targets rescaled to [-0.9, 0.9])
         reuploading : bool, re-encode the data before every layer
         features are used as rotation angles: scale them to about [0, pi] first
         """
         self.n_qubits = n_qubits
+        self._n_qubits_requested = n_qubits
         self.n_layers = n_layers
         self.task = task
         self.reuploading = reuploading
@@ -40,24 +44,49 @@ class QNN:
         self.rng = np.random.default_rng(seed)
 
     def _encode(self, wavefunction, offset, angles):
-        """per-sample RY(angle) on every qubit (batched): amplitude shape (batch, 2^q, 2, rest)"""
+        """per-sample encoding (batched): amplitude shape (batch, 2^q, 2, rest)
+        angles has shape (batch, n_sublayers, n_qubits): sub-layer s rotates every qubit with RY (s even) or
+        RZ (s odd), so features beyond n_qubits are not simply added to the angle of the first ones"""
         amplitude = wavefunction.amplitude
         B = 2**offset
-        for q in range(self.n_qubits):
-            view = amplitude.reshape(B, 2**q, 2, -1)
-            c = np.cos(angles[:, q]/2)[:, None, None]
-            s = np.sin(angles[:, q]/2)[:, None, None]
-            a_0 = view[:, :, 0, :].copy()
-            view[:, :, 0, :] = c*a_0 - s*view[:, :, 1, :]
-            view[:, :, 1, :] = s*a_0 + c*view[:, :, 1, :]
+        for layer in range(angles.shape[1]):
+            for q in range(self.n_qubits):
+                view = amplitude.reshape(B, 2**q, 2, -1)
+                half = angles[:, layer, q]/2
+                if layer % 2 == 0:
+                    c = np.cos(half)[:, None, None]
+                    s = np.sin(half)[:, None, None]
+                    a_0 = view[:, :, 0, :].copy()
+                    view[:, :, 0, :] = c*a_0 - s*view[:, :, 1, :]
+                    view[:, :, 1, :] = s*a_0 + c*view[:, :, 1, :]
+                else:
+                    view[:, :, 0, :] *= np.exp(-1j*half)[:, None, None]
+                    view[:, :, 1, :] *= np.exp(1j*half)[:, None, None]
+
+    def _angles(self, X):
+        """(batch, n_sublayers, n_qubits) encoding angles
+        Updated on Friday Dec 04, 2026: qubit q received feature q % n_features, so features beyond n_qubits were
+        ignored; feature i now goes to qubit i % n_qubits (sub-layer i // n_qubits), and qubits without a
+        feature of their own repeat feature q % n_features as before"""
+        n, f = self.n_qubits, X.shape[1]
+        if f != self.n_features_:
+            raise ValueError(f"expected {self.n_features_} features, got {f}")
+        n_sub = max(int(np.ceil(f/n)), 1)
+        angles = np.zeros((len(X), n_sub, n))
+        for i in range(n_sub*n):
+            if i < f:
+                angles[:, i // n, i % n] = X[:, i]
+            elif i < n:
+                angles[:, 0, i] = X[:, i % f]
+        return angles
 
     def _forward(self, theta, X):
         """<Z_0> for every sample of X"""
         n = self.n_qubits
-        angles = X[:, np.arange(n) % X.shape[1]]
+        angles = self._angles(X)
         offset = max(int(np.ceil(np.log2(len(X)))), 0)
         B = 2**offset
-        angles = np.vstack([angles, np.zeros((B - len(X), n))])
+        angles = np.concatenate([angles, np.zeros((B - len(X),) + angles.shape[1:])])
         amplitude = np.zeros((B, 2**n), dtype=complex)
         amplitude[:len(X), 0] = 1                     # |0...0> for every real sample, zero for the padding
         circuit = Wavefunction(None, amplitude.reshape(-1))
@@ -92,8 +121,10 @@ class QNN:
     def fit(self, X, y):
         X = np.asarray(X, dtype=float)
         y = np.asarray(y)
-        if self.n_qubits is None:
-            self.n_qubits = X.shape[1]
+        # Updated on Friday Dec 04, 2026: n_qubits is re-derived on every fit (a refit on data with more
+        # features kept the n_qubits of the first fit)
+        self.n_qubits = self._n_qubits_requested if self._n_qubits_requested is not None else X.shape[1]
+        self.n_features_ = X.shape[1]
         if self.task == 'classification':
             self.classes_ = np.unique(y)
             if len(self.classes_) != 2:

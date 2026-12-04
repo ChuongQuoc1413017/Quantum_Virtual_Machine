@@ -189,14 +189,16 @@ class ConnectedCorrelator:
         term_211_5 = self.u2(j, l) * one_i * one_k
         term_211_6 = self.u2(k, l) * one_i * one_j
         
-        term_comp = 3 * one_i * one_j * one_k * one_l
+        # Updated on Friday Dec 04, 2026: the moment-cumulant expansion of <ZZZZ> ends with + <Zi><Zj><Zk><Zl>
+        # (u2, u3 are already connected), so it is subtracted once: a product state now gives u4 = 0
+        term_comp = one_i * one_j * one_k * one_l
         
         result = four_body \
                 - (term_31_1 + term_31_2 + term_31_3 + term_31_4) \
                 - (term_22_1 + term_22_2 + term_22_3) \
                 - (term_211_1 + term_211_2 + term_211_3 + 
                     term_211_4 + term_211_5 + term_211_6) \
-                + term_comp
+                - term_comp
         
         return result
     

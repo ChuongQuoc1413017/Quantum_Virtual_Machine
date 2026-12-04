@@ -78,7 +78,8 @@ def query_complexity(algorithm, n=None, N=None, marked=1, epsilon=None):
     a = algorithm.lower().replace('-', '_').replace(' ', '_')
     if a == 'grover':
         N = N if N is not None else 2**n
-        q = math.floor(math.pi/4*math.sqrt(N/marked))
+        theta = math.asin(math.sqrt(min(marked/N, 1.0)))       # iterations maximizing sin^2((2k+1) theta)
+        q = max(range(int(math.pi/(4*theta)) + 2), key=lambda k: (math.sin((2*k + 1)*theta)**2, -k))
         c = (N + 1)/(marked + 1)
         return {'quantum': q, 'classical': c, 'speedup': c/max(q, 1), 'type': 'quadratic, optimal (BBBV 1997)',
                 'classical_model': 'expected queries of random search without replacement'}
