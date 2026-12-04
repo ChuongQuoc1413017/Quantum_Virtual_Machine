@@ -242,7 +242,8 @@ class EntanglementEntropy:
         return entropy
     
     def entanglement_entropy(self, bipartition, base=2):
-        if isinstance(bipartition, tuple) and len(bipartition) == 2:
+        # Updated on Friday Dec 04, 2026: a tuple of two qubit indices such as (0, 1) is subsystem A, not the pair (A, B)
+        if isinstance(bipartition, tuple) and len(bipartition) == 2 and all(np.ndim(part) == 1 for part in bipartition):
             qubits_A, qubits_B = bipartition
             qubits_A = list(qubits_A)
         else:

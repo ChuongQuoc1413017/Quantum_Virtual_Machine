@@ -8,7 +8,7 @@ Risk analysis with quantum amplitude estimation: expected loss, Value at Risk (V
     - CDF                 : P(L <= l)                   (QAE of the indicator 1[L <= l], a comparator circuit)
     - VaR_alpha           : smallest l with P(L <= l) >= alpha, found by bisection over the loss levels,
                             one amplitude estimation per bisection step (O(log 2^n) steps)
-    - CVaR_alpha          : E[L | L >= VaR_alpha] = E[L 1(L >= VaR)] / P(L >= VaR)   (two estimations)
+    - CVaR_alpha          : E[L | L >= VaR_alpha] = VaR + E[(L - VaR)^+] / P(L >= VaR)   (two estimations)
     - portfolio_loss_distribution : normal loss of a portfolio  L = -V w^T R,  R ~ N(mu, Sigma)
 
 Reference: S. Woerner and D. J. Egger, npj Quantum Inf. 5, 15 (2019)
@@ -74,7 +74,11 @@ class RiskAnalysis:
 
     def cvar_quantum(self, alpha=0.95, n_count=7):
         var = self.var_quantum(alpha, n_count)['var']
+        # Updated on Friday Dec 04, 2026: CVaR = VaR + E[(L - VaR)^+] / P(L >= VaR)  (Rockafellar-Uryasev).
+        # Only the excess over VaR is estimated, so its error is a fraction of the tail width instead of the whole
+        # loss range, and the estimate can no longer fall below VaR
         tail = (self.values >= var).astype(float)
         p_tail = quantum_expectation(self.probabilities, tail, n_count)['estimate']
-        tail_loss = quantum_expectation(self.probabilities, self.values*tail, n_count)['estimate']
-        return {'cvar': tail_loss/max(p_tail, 1e-12), 'exact': self.cvar(alpha), 'var': var}
+        excess = quantum_expectation(self.probabilities, np.maximum(self.values - var, 0.0), n_count)['estimate']
+        cvar = var + max(excess, 0.0)/p_tail if p_tail > 0 else var
+        return {'cvar': float(min(cvar, self.values.max())), 'exact': self.cvar(alpha), 'var': var}

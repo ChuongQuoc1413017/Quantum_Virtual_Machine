@@ -306,6 +306,9 @@ def OR(wavefunction, control_1, control_2, target):
         raise TypeError("Control qubit and target qubit must be distinct")
     for value_1, value_2 in [(0, 1), (1, 0), (1, 1)]:
         _apply(wavefunction, target, [[0, 1], [1, 0]], {control_1: value_1, control_2: value_2})
+    # Updated on Friday Dec 04, 2026: the gate is logged (it was missing from drawings, resource counts,
+    # noise models and density-matrix replays)
+    _record(wavefunction, [control_1, control_2, target, 'OR'])
 
 def SWAP(wavefunction, target_1, target_2):
     """Swap gate"""

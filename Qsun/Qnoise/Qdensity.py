@@ -68,6 +68,8 @@ def gate_matrix(entry):
         return qubits, _controlled(_X, 1)
     if name == 'CCX':
         return qubits, _controlled(_X, 2)
+    if name == 'OR':                                              # log order: control_1, control_2, target
+        return qubits, _bit_permutation(3, lambda b: (b[0], b[1], b[2] ^ (b[0] | b[1])))
     if name == 'SWAP':
         return qubits, _bit_permutation(2, lambda b: (b[1], b[0]))
     if name == 'CSWAP':                                           # log order: target_1, target_2, control

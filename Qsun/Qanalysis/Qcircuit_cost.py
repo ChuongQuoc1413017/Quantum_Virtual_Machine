@@ -6,7 +6,7 @@ Resource counting of a circuit from its gate log (wavefunction.visual)
     - gate counts, 1-, 2- and 3-qubit gates, depth (gates packed in layers), two-qubit depth, parameters
     - Clifford / non-Clifford classification (Gottesman-Knill: Clifford circuits are classically easy)
     - T-count estimate in the Clifford+T gate set:
-        T, P(odd*pi/4), RZ(odd*pi/4) ... : 1 T        Toffoli (CCX), Fredkin (CSWAP) : 7 T
+        T, P(odd*pi/4), RZ(odd*pi/4) ... : 1 T        Toffoli (CCX), Fredkin (CSWAP), OR : 7 T
         sqrt(iSWAP) : 2 T                              controlled rotations / CP : decomposed into 2-3 single rotations
         arbitrary rotation angle : ~ 3 log2(1/epsilon) T gates (Ross-Selinger synthesis to precision epsilon)
     - black boxes (Unitary, Permutation, Diagonal, Oracle, Diffusion) are counted but not decomposed
@@ -79,7 +79,7 @@ def circuit_resources(wavefunction, epsilon=1e-3):
                 m = _CONTROLLED_ROTATIONS[name]
                 t_exact += m*(c == 't')
                 arbitrary += m*(c == 'arbitrary')
-        elif name in ('CCX', 'CSWAP'):
+        elif name in ('CCX', 'CSWAP', 'OR'):              # OR = Toffoli conjugated by X gates (De Morgan)
             non_clifford += 1
             t_exact += 7
         elif name == 'SISWAP':
@@ -89,7 +89,8 @@ def circuit_resources(wavefunction, epsilon=1e-3):
             black_boxes += 1
         else:
             non_clifford += 1
-    columns = layers(log, compact=True)
+    # Updated on Friday Dec 04, 2026: real depth (a gate only blocks the qubits it acts on, not the wires it crosses in a drawing)
+    columns = layers(log, compact=True, span=False)
     two_qubit_log = [e for e in log if len(_entry(e)[0]) >= 2]
     t_per_rotation = int(np.ceil(3*np.log2(1/epsilon)))
     return {
@@ -98,7 +99,7 @@ def circuit_resources(wavefunction, epsilon=1e-3):
         'gate_counts': dict(sorted(counts.items(), key=lambda kv: -kv[1])),
         'single_qubit_gates': int(n1), 'two_qubit_gates': int(n2), 'multi_qubit_gates': int(n3),
         'depth': len(columns),
-        'two_qubit_depth': len(layers(two_qubit_log, compact=True)),
+        'two_qubit_depth': len(layers(two_qubit_log, compact=True, span=False)),
         'parameters': int(n_params),
         'clifford_gates': int(clifford), 'non_clifford_gates': int(non_clifford), 'black_boxes': int(black_boxes),
         'is_clifford': non_clifford == 0 and black_boxes == 0,

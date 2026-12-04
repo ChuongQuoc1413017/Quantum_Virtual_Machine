@@ -51,6 +51,8 @@ def parse_entry(entry, style='unicode'):
         return {'controls': qubits[:-1], 'targets': qubits[-1:], 'kind': 'xor', 'label': ''}
     if name in _CONTROLLED:
         return {'controls': qubits[:1], 'targets': qubits[1:], 'kind': 'box', 'label': label}
+    if name == 'OR':                                  # the box on the target is flipped if any of the dotted qubits is |1>
+        return {'controls': qubits[:2], 'targets': qubits[2:], 'kind': 'box', 'label': 'OR'}
     if name == 'SWAP':
         return {'controls': [], 'targets': qubits, 'kind': 'swap', 'label': ''}
     if name == 'CSWAP':
@@ -58,14 +60,17 @@ def parse_entry(entry, style='unicode'):
     n_controls = int(meta.get('controls', 0))
     return {'controls': qubits[:n_controls], 'targets': qubits[n_controls:], 'kind': 'box', 'label': label}
 
-def layers(visual, compact=True, style='unicode'):
+def layers(visual, compact=True, style='unicode', span=True):
     """group the gates into columns: a gate goes to the first column after every gate it touches
-    (it occupies all wires between its lowest and highest qubit, because of the vertical line)"""
+    span = True (drawings): it occupies all wires between its lowest and highest qubit, because of the vertical line
+    span = False (circuit depth): it only occupies the qubits it acts on"""
     ops = [parse_entry(e, style) for e in visual]
     columns = []
     level = {}
+    whole = span
     for op in ops:
-        span = range(min(op['controls'] + op['targets']), max(op['controls'] + op['targets']) + 1)
+        qubits = op['controls'] + op['targets']
+        span = range(min(qubits), max(qubits) + 1) if whole else qubits
         column = max((level.get(q, 0) for q in span), default=0) if compact else len(columns)
         while len(columns) <= column:
             columns.append([])

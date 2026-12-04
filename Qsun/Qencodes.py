@@ -7,14 +7,21 @@ Created on Thu Jun 13 18:30:28 2021
 from Qsun.Qwave import Wavefunction
 from Qsun.Qcircuit import Qubit
 from Qsun.Qgates import *
+from Qsun import Qbackend
 import numpy as np
 import math
 
 def amplitude_encode(sample):
     '''Encode the who datapoint into the amplitude to qubits'''
+    # Updated on Friday Dec 04, 2026: lists and complex samples are accepted (the norm is sqrt(sum |x|^2))
+    sample = np.asarray(sample)
+    norm = np.linalg.norm(sample)
+    if sample.ndim != 1 or len(sample) == 0 or norm == 0:
+        raise ValueError("amplitude_encode needs a non-zero 1D sample")
     qubit_num = int(math.ceil(np.log2(len(sample))))
     circuit_initial = Qubit(qubit_num)
-    circuit_initial.amplitude[0:len(sample)] = sample/np.sqrt(np.sum(sample**2))
+    amplitude = circuit_initial.amplitude
+    amplitude[0:len(sample)] = Qbackend.array_module(amplitude).asarray(sample/norm)
     return circuit_initial
 
 def qubit_encode(sample):
@@ -62,6 +69,8 @@ def entangle(circuit, entanglement):
         for i in range(qubit_num):
             for j in range(i + 1, qubit_num):
                 CNOT(circuit_layer, i, j)
+    else:
+        raise ValueError("entanglement must be 'linear', 'circular' or 'full'")
     return circuit_layer
 
 """ 
@@ -180,7 +189,8 @@ def Chebyshev_encode(sample, params=None, n_layers=2):
         for q in range(1, n_qubit - 1, 2):
             CRZ(circuit_initial, q, q + 1, phi=params[idx])
             idx += 1
-        CRZ(circuit_initial, n_qubit - 1, 0, phi=params[idx])
+        if n_qubit > 1:                               # one qubit: no ring (its parameter is kept, unused)
+            CRZ(circuit_initial, n_qubit - 1, 0, phi=params[idx])
         idx += 1
 
     for q in range(n_qubit):

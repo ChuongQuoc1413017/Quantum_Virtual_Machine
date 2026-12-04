@@ -14,8 +14,10 @@ from Qsun.Qgates import H, _amplitude, _record, _LOG_DATA_LIMIT
 from Qsun.Qmeas import measure_all
 
 def _to_index(items, qubit_num):
-    """marked items given as integers or bitstrings -> integer indices"""
-    index = [int(x, 2) if isinstance(x, str) else int(x) for x in items]
+    """marked items given as integers or bitstrings -> integer indices (sorted, each item once)
+    Updated on Friday Dec 04, 2026: repeated items are counted once (they gave a success probability > 1
+    and a wrong number of iterations)"""
+    index = sorted(set(int(x, 2) if isinstance(x, str) else int(x) for x in items))
     for i in index:
         if i < 0 or i >= 2**qubit_num:
             raise TypeError("Marked item is out of range")
@@ -45,7 +47,7 @@ def optimal_iterations(qubit_num, n_marked):
 
 def grover(qubit_num, marked, iterations=None):
     """Run Grover's algorithm and return the wavefunction"""
-    marked = list(marked)
+    marked = _to_index(marked, qubit_num)
     if iterations is None:
         iterations = optimal_iterations(qubit_num, len(marked))
     circuit = Qubit(qubit_num)

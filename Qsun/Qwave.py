@@ -68,6 +68,16 @@ class Wavefunction(object):
     def state(self, states):
         self._state = states
 
+    def copy(self):
+        """an independent copy of the wavefunction (amplitudes, gate log, basis states; same noise model)
+        Updated on Friday Dec 04, 2026"""
+        from Qsun.Qbackend import array_module
+        amplitude = self.amplitude                     # applies the pending fused gates first
+        new = Wavefunction(None if self._state is None else self._state.copy(), array_module(amplitude).array(amplitude))
+        new.visual = [list(entry) for entry in self.visual]
+        new.noise = self.noise
+        return new
+
     def probabilities(self):
         """returns a dictionary of associated probabilities."""
         from Qsun.Qbackend import array_module

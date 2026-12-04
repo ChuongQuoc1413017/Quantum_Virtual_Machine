@@ -39,7 +39,8 @@ def measure_one(wavefunction, n):
     return np.array([prob_0, 1 - prob_0])
 
 def collapse_one(wavefunction, n):
-    """Measurement operator which make the Nth qubit collapse into |0> or |1>"""
+    """Measurement operator which make the Nth qubit collapse into |0> or |1>
+    Updated on Friday Dec 04, 2026: return the measured value (0 or 1)"""
     """regular error: https://stackoverflow.com/questions/48017053/numpy-random-choice-function-gives-weird-results"""
     prob_0, view, axis = _prob_0(wavefunction, n)
     prob_0 = min(max(prob_0, 0.0), 1.0)          # rounding can give 1 + 1e-12
@@ -50,6 +51,7 @@ def collapse_one(wavefunction, n):
     elif result_measure == '1':
         _slice(view, axis, {n: 0})[...] = 0
         wavefunction.amplitude /= math.sqrt(1 - prob_0)
+    return int(result_measure)
 
 """
 Updated on Tuesday Oct 14, 2025
@@ -96,6 +98,8 @@ def register_probabilities(wavefunction, qubits):
     qubit_num = wavefunction.qubit_num
     qubits = list(qubits)
     _check(qubit_num, *qubits)
+    if len(set(qubits)) != len(qubits):
+        raise TypeError("The qubits of a register must be distinct")
     probs = wavefunction.probabilities().reshape([2]*qubit_num)
     others = tuple(q for q in range(qubit_num) if q not in qubits)
     marginal = probs.sum(axis=others) if others else probs

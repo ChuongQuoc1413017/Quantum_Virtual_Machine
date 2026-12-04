@@ -9,7 +9,7 @@ NoiseModel: which errors happen after which gates, and readout (measurement) err
     model.add_qubit_error(amplitude_damping(0.02), ['all'], qubits=[0]) # only on qubit 0
     model.add_readout_error(p01=0.02, p10=0.05)                         # P(read 1 | 0), P(read 0 | 1)
 
-Gate names are the names of the gate log: H X Y Z S T XS RX RY RZ P CX CCX CRX CRY CRZ CP SWAP CSWAP ISWAP SISWAP
+Gate names are the names of the gate log: H X Y Z S T XS RX RY RZ P CX CCX OR CRX CRY CRZ CP SWAP CSWAP ISWAP SISWAP
 U Perm Diag Oracle Diffusion (aliases: CNOT -> CX, CPhase -> CP, CCNOT -> CCX, Xsquare -> XS, Phase -> P),
 or the groups 'all', 'single' (1-qubit gates), 'two' (2-qubit gates).
 A 1-qubit channel after a multi-qubit gate acts on each of the gate's qubits; a k-qubit channel acts on the k qubits.
@@ -19,7 +19,8 @@ Use it with
     - Qsun.Qnoise.run_trajectories / density_matrix : averages over trajectories / exact density matrix
 """
 import numpy as np
-from Qsun.Qgates import _matrix_on, _amplitude
+from Qsun import Qbackend
+from Qsun.Qgates import _matrix_on, _amplitude, _register, _apply_raw
 
 _ALIASES = {'CNOT': 'CX', 'CPHASE': 'CP', 'CCNOT': 'CCX', 'TOFFOLI': 'CCX', 'XSQUARE': 'XS', 'PHASE': 'P',
             'UNITARY': 'U', 'PERMUTATION': 'Perm', 'DIAGONAL': 'Diag'}
@@ -113,15 +114,19 @@ def apply_channel(wavefunction, channel, qubits, rng=None):
         if not np.allclose(unitaries[k], np.eye(len(unitaries[k]))):
             _matrix_on(wavefunction, qubits, unitaries[k])
         return k
-    original = amplitude.copy()
-    candidates, weights = [], []
-    for K in channel.kraus:
-        wavefunction.amplitude = original.copy()
-        _matrix_on(wavefunction, qubits, K)
-        candidates.append(wavefunction.amplitude)
-        weights.append(float(np.vdot(candidates[-1], candidates[-1]).real))
-    weights = np.array(weights)
+    # Updated on Friday Dec 04, 2026: ||K_k psi||^2 = tr(K_k rho K_k^dagger) with rho the reduced density matrix
+    # of the channel's qubits, so the weights of all Kraus operators come from one small 2^k x 2^k matrix and only
+    # the chosen operator is applied (before: every operator was applied to a copy of the whole state)
+    qubits = list(qubits)
+    sub = _register(wavefunction, qubits, [])
+    flat = sub.reshape(2**len(qubits), -1)
+    rho = Qbackend.to_numpy(flat @ flat.conj().T)
+    del sub, flat
+    weights = np.array([max(float(np.real(np.sum((K @ rho)*K.conj()))), 0.0) for K in channel.kraus])
     k = int(rng.choice(len(weights), p=weights/weights.sum()))
-    amplitude[...] = candidates[k]/np.sqrt(weights[k])       # update the original array in place
-    wavefunction.amplitude = amplitude
+    K = channel.kraus[k]/np.sqrt(weights[k])
+    if len(qubits) == 1:
+        _apply_raw(amplitude, wavefunction.qubit_num, qubits[0], K, {})      # in-place 2x2 kernel (diagonal fast path)
+    else:
+        _matrix_on(wavefunction, qubits, K)
     return k

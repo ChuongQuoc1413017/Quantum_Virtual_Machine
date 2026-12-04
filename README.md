@@ -70,6 +70,7 @@
 | `Qsun/Qfinance/` | **New in 2.0:** finance applications, one sub-package each (`Qoption_pricing`, `Qportfolio`, `Qrisk`, `Qcredit_risk`) |
 | `Qsun/Qanalysis/` | **New in 2.0:** resource-theory and complexity-theory analysis of algorithms |
 | `examples/` | Jupyter notebooks with step-by-step examples |
+| `tests/` | Test suite (`python -m pytest tests`) |
 
 ## Installation
 ```bash
@@ -89,6 +90,12 @@ The second one needs an NVIDIA GPU with CUDA 12. Then run your scripts from the 
 ```python
 import Qsun
 print(Qsun.__version__)     # 2.0.0
+```
+
+### Tests
+The test suite compares every gate with an independent dense-matrix reference on every backend (NumPy, NumPy with threads, gate fusion, Numba), and checks each sub-package against known answers. It needs `pip install pytest` and takes a few seconds:
+```bash
+python -m pytest tests
 ```
 
 ## Quick start
@@ -471,6 +478,16 @@ Your 1.x code runs unchanged. Keep these points in mind:
   - New sub-package `Qsun.Qanalysis`: entanglement, coherence and magic measures, circuit resource counting (T-count, depth), classical-simulation cost, query complexity, complexity profiles, scaling fits, expressibility and barren-plateau analysis.
   - New circuit drawings (`Qsun/Qvisual.py`): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (`draw()`). Gates record their angles, and `S` and `T` now appear as a single gate.
   - New example notebooks in `examples/`: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning, algorithm analysis, quantum finance, and a comparison with Qsun 1.0, Qiskit, PennyLane, Cirq and Qulacs.
+  - Dec 04, 2026, fixes and improvements:
+    - The `OR` gate is now written to the gate log. Before, it was missing from circuit drawings, resource counts, noise models and density-matrix replays.
+    - `circuit_resources` reports the real circuit depth. Before, a gate also blocked the wires it only crosses in a drawing, so the depth of circuits with long-range gates was too large.
+    - Grover search counts repeated marked items once (they gave a success probability above 1 and a wrong number of iterations).
+    - `cvar_quantum` estimates CVaR as VaR + E[(L − VaR)⁺] / P(L ≥ VaR). It is more accurate and can no longer fall below VaR.
+    - `amplitude_encode` accepts lists and complex samples and rejects the zero vector. `Chebyshev_encode` works with one feature. `entangle` rejects unknown patterns.
+    - `EntanglementEntropy.entanglement_entropy((0, 1))` treats a tuple of qubit indices as the subsystem. `register_probabilities` rejects repeated qubits. `QAOA` reports an approximation ratio of 1 for a constant cost.
+    - Noisy trajectories are 3–6× faster for Kraus channels (amplitude and phase damping, thermal relaxation): the operator is sampled from the reduced density matrix of the affected qubits, and only that operator is applied.
+    - `collapse_one` returns the measured value (0 or 1). New `wavefunction.copy()`.
+    - New test suite in `tests/`.
 - **1.x (2021 – Jan 2026)**
   - Jan 2026: new data encodings (`YZ_CX`, `HighDim`, `HZY_CZ`, `Chebyshev`, `ZFeatureMap`, `ZZFeatureMap`, ...).
   - Dec 2025: `ISWAP`, `SISWAP`, Hadamard test, many-body correlators and entanglement entropy.

@@ -105,7 +105,7 @@ class QAOA:
         optimal = valid & np.isclose(self.cost, best)
         self.success_probability_ = float(np.sum(self.probabilities_[optimal]))
         # approximation ratio for a minimization: 1 = optimum, 0 = worst bitstring
-        self.approximation_ratio_ = float((worst - self.expectation_)/max(worst - best, 1e-12))
+        self.approximation_ratio_ = float((worst - self.expectation_)/(worst - best)) if worst - best > 1e-12 else 1.0
         return self
 
     def sample(self, n_samples=1000):
