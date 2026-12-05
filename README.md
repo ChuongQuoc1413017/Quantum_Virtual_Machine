@@ -9,7 +9,7 @@
 - **Faster backends, same API.** `set_backend('numba')` runs compiled Numba kernels on all CPU cores and fuses consecutive single-qubit gates. It is about 5× faster than the NumPy backend at 22–26 qubits and on par with Qiskit Aer. `set_backend('cupy')` keeps the state vector on an NVIDIA GPU. Your circuit code does not change.
 - **More qubits.** The list of 2ⁿ basis bitstrings is no longer stored, so the only big object is the state vector. Qsun 2.0 simulates about **28 qubits** on a 16 GB laptop (29 with `complex64`). Qsun 1.x ran out of memory at about 25 qubits.
 - **Three new sub-packages:**
-  - `Qsun.Qalgorithms`: QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo
+  - `Qsun.Qalgorithms`: QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani, Quantum Monte Carlo, HHL, QSP and QSVT
   - `Qsun.Qoptimization`: VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing and the Quantum Walk Optimization Algorithm
   - `Qsun.Qml`: quantum kernels, QSVM, QNN, Quantum PCA and quantum reservoir computing
   - `Qsun.Qnoise`: noise models (Kraus channels, T1/T2 relaxation, readout errors), noisy simulation with quantum trajectories or exact density matrices, and error mitigation
@@ -203,6 +203,9 @@ CUnitary(circuit, 0, [2, 3], U)          # controlled by qubit 0
 | `Qoracles` | `deutsch_jozsa`, `bernstein_vazirani`, `function_oracle` | One-query oracle algorithms |
 | `Qshor` | `shor`, `order_finding`, `order_finding_circuit`, `modular_multiplication` | Shor factoring (quantum order finding + continued fractions) |
 | `Qmonte_carlo` | `amplitude_estimation`, `monte_carlo_expectation` | Quantum Monte Carlo: E[f] with amplitude estimation, a quadratic speed-up over classical sampling |
+| `Qhhl` | `hhl`, `hhl_circuit` | HHL linear-system solver: phase estimation of e^{iAt}, eigenvalue-controlled rotation, uncomputation, post-selection |
+| `Qsignal_processing` | `qsp_phases`, `qsp_polynomial`, `qsp_circuit`, `qsp_unitary`, `chebyshev_coefficients` | Quantum Signal Processing: phases for a target polynomial, its response, and the one-qubit circuit |
+| `Qsvt` | `block_encoding`, `qsvt_transform`, `qsvt_circuit`, `qsvt_linear_solver` | Quantum Singular Value Transformation of a block-encoded matrix, and a QSVT linear solver |
 
 ```python
 from Qsun.Qalgorithms import QFT, estimate_phase, grover_search, deutsch_jozsa, bernstein_vazirani, shor
@@ -231,12 +234,29 @@ from Qsun.Qalgorithms import monte_carlo_expectation
 x = np.linspace(-3, 3, 16)
 estimate, probs, _ = monte_carlo_expectation(np.exp(-x**2/2), (x + 3)/6, n_count=8)
 print(estimate)                                  # ~0.5 (exact 0.5)
+
+# HHL: A x = b with eigenvalues 1 and 2 (exact on a 4-qubit clock), 6 qubits in total
+from Qsun.Qalgorithms import hhl, qsp_phases, qsp_polynomial, qsvt_transform, qsvt_linear_solver
+result = hhl([[1.5, 0.5], [0.5, 1.5]], [1, 0], n_clock=4)
+print(result['x'].real, result['fidelity'])     # [ 0.75 -0.25] 1.0
+
+# QSP: phases whose response has real part 0.8 cos(3x) (degree 20)
+phases, error = qsp_phases(lambda x: 0.8*np.cos(3*x), 20)
+print(qsp_polynomial(phases, 0.5).real)          # [0.0566...] = 0.8 cos(1.5)
+
+# QSVT: cos(3 H/||H||) of a Hermitian matrix with 20 queries to its block encoding, and a QSVT linear solver
+H_matrix = np.array([[1.0, 0.3], [0.3, -0.5]])
+print(qsvt_transform(H_matrix, lambda x: 0.8*np.cos(3*x), 20).real)
+print(qsvt_linear_solver([[1.5, 0.5], [0.5, 1.5]], [1, 0])['x'].real)   # ~[ 0.75 -0.25]
 ```
 
 Conventions:
 - `QFT|x> = 2^{-m/2} Σ_y e^{2πixy/2^m}|y>`, which equals `sqrt(2**m) * np.fft.ifft`.
 - In `QPE` and Shor, the counting register is qubits `0..n_count-1`, and the target/work register is the last qubits.
 - Shor's quantum part needs `3·⌈log2 N⌉` qubits. For example, order finding for N = 143 uses 24 qubits and takes about 4 s.
+- HHL uses qubit 0 as the rotation ancilla, then the clock register, then the system. A non-Hermitian A is replaced by its Hermitian dilation `[[0, A], [A†, 0]]`. By default, t maps the largest |eigenvalue| to a quarter of the clock range.
+- QSP uses the W convention `W(x) = exp(i arccos(x) X)`, so `qsp_phases(f, d)` returns d + 1 phases with Re⟨0|U_Φ(x)|0⟩ = f(x). f needs the parity of d and |f| < 1. `w_to_reflection` converts the phases to the reflection convention used by QSVT.
+- In QSVT, the block-encoding ancilla is the most significant qubit. `qsvt_circuit(..., real_part=True)` adds one more qubit in front of it, which averages the sequences for Φ and −Φ to keep the real part f.
 
 ## Quantum optimization (`Qsun.Qoptimization`)
 | Module | Main functions / classes | Content |
@@ -494,6 +514,11 @@ Your 1.x code runs unchanged. Keep these points in mind:
     - `ConnectedCorrelator.u4` subtracts ⟨Zi⟩⟨Zj⟩⟨Zk⟩⟨Zl⟩ once (it added 3×), so a product state gives 0.
     - `hadamard_test` returns Re⟨ψ₁|ψ₂⟩ (Im with `imaginary=True`). Before, its CNOT circuit returned neither the overlap nor its square.
     - New test suite in `tests/`.
+  - Dec 05, 2026: new algorithms in `Qsun.Qalgorithms`:
+    - `Qhhl`: HHL linear-system solver.
+    - `Qsignal_processing`: Quantum Signal Processing (phase finding by Newton's method on symmetric phases).
+    - `Qsvt`: block encodings, the QSVT sequence as gates or as a matrix, polynomial transformations of singular values or eigenvalues, and a QSVT linear solver.
+    - `complexity_profile` now has entries for `hhl`, `qsp` and `qsvt`.
 - **1.x (2021 – Jan 2026)**
   - Jan 2026: new data encodings (`YZ_CX`, `HighDim`, `HZY_CZ`, `Chebyshev`, `ZFeatureMap`, `ZZFeatureMap`, ...).
   - Dec 2025: `ISWAP`, `SISWAP`, Hadamard test, many-body correlators and entanglement entropy.
