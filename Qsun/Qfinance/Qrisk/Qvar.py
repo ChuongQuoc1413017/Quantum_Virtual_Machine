@@ -49,9 +49,11 @@ class RiskAnalysis:
         return float(self.probabilities[tail] @ self.values[tail]/self.probabilities[tail].sum())
 
     # quantum estimates (amplitude estimation)
-    def expected_loss_quantum(self, n_count=7):
-        r = quantum_expectation(self.probabilities, self.values, n_count)
-        return {'estimate': r['estimate'], 'exact': r['exact'], 'oracle_calls': r['oracle_calls']}
+    def expected_loss_quantum(self, n_count=7, method='qpe', **iae):
+        """method 'qpe' (n_count counting qubits) or 'iae' (iterative; epsilon, alpha, shots, confidence, seed)"""
+        r = quantum_expectation(self.probabilities, self.values, n_count, method=method, **iae)
+        return {'estimate': r['estimate'], 'exact': r['exact'], 'oracle_calls': r['oracle_calls'],
+                'error_bound': r['error_bound']}
 
     def cdf_quantum(self, level, n_count=7):
         r = quantum_expectation(self.probabilities, (self.values <= level).astype(float), n_count)

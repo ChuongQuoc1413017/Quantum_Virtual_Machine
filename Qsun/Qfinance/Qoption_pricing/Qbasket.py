@@ -26,11 +26,12 @@ class BasketOption:
     def exact_price(self):
         return self.discount*float(self.probabilities @ self.payoffs)
 
-    def quantum_price(self, n_count=7):
-        result = quantum_expectation(self.probabilities, self.payoffs, n_count)
+    def quantum_price(self, n_count=7, method='qpe', **iae):
+        """method 'qpe' (n_count counting qubits) or 'iae' (iterative; epsilon, alpha, shots, confidence, seed)"""
+        result = quantum_expectation(self.probabilities, self.payoffs, n_count, method=method, **iae)
         return {'price': self.discount*result['estimate'], 'exact_discrete': self.exact_price(),
                 'error_bound': self.discount*result['error_bound'], 'oracle_calls': result['oracle_calls'],
-                'qubits': self.n_qubits + 1 + n_count}
+                'qubits': self.n_qubits + 1 + (n_count if method == 'qpe' else 0)}
 
     def classical_price(self, n_samples, seed=None):
         result = classical_expectation(self.probabilities, self.payoffs, n_samples, seed)
