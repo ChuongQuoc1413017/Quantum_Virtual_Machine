@@ -1,60 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-Created on Thu Jun 29 11:30:23 2021
+Created on Saturday Dec 20, 2025 (moved from Qsun/Qdata.py on Saturday Dec 05, 2026)
 
-@author: ASUS
+n-body correlations of a quantum state in the computational basis
+    - PauliZExpectation  : <Z_i>, <Z_i Z_j>, <Z_i Z_j Z_k>, <Z_i Z_j Z_k Z_l>
+    - ConnectedCorrelator : connected correlators (joint cumulants) u2, u3, u4 of the Z_i
+      (u_k = 0 when the k qubits are uncorrelated; the order of the largest non-zero u_k is the interaction order
+       of the state, the quantum analogue of the classical interaction order in Qdata.Classical)
 """
 import numpy as np
-import math
 
-def intrinsic_dim_from_cov(dataset):
-    '''Return the estimated Intrinsic Dimension using the spectrum of the covariance matrix'''
-    cov = np.cov(dataset, rowvar=False)
-    eigvals = np.linalg.eigvalsh(cov)[::-1]
-    return ((eigvals.sum())**2) / ((eigvals**2).sum())
 
-def sepctral_complex_kernel(kernel, lambda_K = 0.1):
-    '''Return the Spectral complexity of the Kernel matrix'''
-    return np.trace(kernel @ np.linalg.inv(kernel + lambda_K * np.identity(kernel.shape[0])))
-
-def kolmogorov_complex(dataset):
-    '''Return the estimated Kolmogorov complexity of the dataset'''
-    import zlib, gzip, lzma, bz2
-    
-    def serialize_array(X):
-        '''Return the raw data bytes of the dataset'''
-        # Simple deterministic serialization: shape + dtype + raw bytes
-        header = f"{X.shape}|{str(X.dtype)}|".encode('utf-8')
-        body = X.tobytes(order='C')
-        return header + body
-
-    def compressed_size_bytes(data_bytes, alg='gzip'):
-        '''Compress the data (bytes)'''
-        # data_bytes: bytes
-        if alg == 'zlib':
-            out = zlib.compress(data_bytes)
-        elif alg == 'gzip':
-            out = gzip.compress(data_bytes)
-        elif alg == 'lzma':
-            out = lzma.compress(data_bytes)
-        elif alg == 'bz2':
-            out = bz2.compress(data_bytes)
-        else:
-            raise ValueError("Unknown alg")
-        return len(out)
-    
-    b = serialize_array(dataset)
-    sizes = {}
-    algs=('zlib', 'gzip', 'lzma', 'bz2')
-    for a in algs:
-        sizes[a] = compressed_size_bytes(b, alg=a)
-    sizes['original_bytes'] = len(b)
-    sizes['best_bytes'] = min(sizes[a]/len(b) for a in algs)
-    return sizes
-
-"""
-Updated on Saturday Dec 20th, 2025
-"""
 class PauliZExpectation:
     def __init__(self, wavefunction):
         self.wavefunction = wavefunction
@@ -201,60 +157,3 @@ class ConnectedCorrelator:
                 - term_comp
         
         return result
-    
-"""
-Updated on Sunday Dec 21th, 2025
-"""
-class EntanglementEntropy:
-    
-    def __init__(self, wavefunction):
-        self.wavefunction = wavefunction
-        self.n_qubits = wavefunction.qubit_num
-    
-    def reduced_density_matrix(self, keep_qubits):
-        amplitudes = np.asarray(self.wavefunction.amplitude)
-        
-        if not all(0 <= q < self.n_qubits for q in keep_qubits):
-            raise ValueError(f"keep_qubits must be in range [0, {self.n_qubits - 1}]")
-        
-        # Updated on Thursday Dec 03, 2026: rho_A = psi psi^dagger with psi reshaped as (kept, traced out)
-        dim_reduced = 2 ** len(keep_qubits)
-        psi = amplitudes.reshape([2]*self.n_qubits)
-        psi = np.moveaxis(psi, list(keep_qubits), list(range(len(keep_qubits)))).reshape(dim_reduced, -1)
-        reduced_rho = psi @ np.conj(psi).T
-        
-        return reduced_rho
-    
-    def von_neumann_entropy(self, keep_qubits=None, base=2):
-        if keep_qubits is None:
-            rho = np.outer(self.wavefunction.amplitude, np.conj(self.wavefunction.amplitude))
-        else:
-            rho = self.reduced_density_matrix(keep_qubits)
-        
-        eigenvalues = np.linalg.eigvalsh(rho)
-        eigenvalues = eigenvalues[eigenvalues > 1e-12]
-        
-        if base == 2:
-            entropy = -np.sum(eigenvalues * np.log2(eigenvalues))
-        elif base == np.e:
-            entropy = -np.sum(eigenvalues * np.log(eigenvalues))
-        else:
-            entropy = -np.sum(eigenvalues * np.log(eigenvalues) / np.log(base))
-        
-        return entropy
-    
-    def entanglement_entropy(self, bipartition, base=2):
-        # Updated on Friday Dec 04, 2026: a tuple of two qubit indices such as (0, 1) is subsystem A, not the pair (A, B)
-        if isinstance(bipartition, tuple) and len(bipartition) == 2 and all(np.ndim(part) == 1 for part in bipartition):
-            qubits_A, qubits_B = bipartition
-            qubits_A = list(qubits_A)
-        else:
-            qubits_A = list(bipartition)
-            qubits_B = [i for i in range(self.n_qubits) if i not in qubits_A]
-        
-        if len(qubits_A) + len(qubits_B) != self.n_qubits:
-            raise ValueError("Bipartition must cover all qubits exactly once")
-        if set(qubits_A) & set(qubits_B):
-            raise ValueError("qubits_A and qubits_B must be disjoint")
-        
-        return self.von_neumann_entropy(keep_qubits=qubits_A, base=base)

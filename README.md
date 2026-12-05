@@ -23,6 +23,7 @@
 - **New measurements.** `register_probabilities` and `measure_register` measure only some of the qubits, and `pauli_string_expectation` gives ⟨P⟩ for any Pauli string such as `'XZIY'`.
 - **Better circuit drawings.** `visual_circuit()` packs gates into columns, shows angles (as multiples of π where possible), uses proper control, target and swap symbols, and wraps long circuits. The new `draw()` makes a matplotlib figure.
 - **Faster analysis tools.** `Qdata` (n-body correlators, reduced density matrices) and `Qkernels` (swap and Hadamard tests) are vectorized too.
+- **Data complexity (`Qsun.Qdata`).** It is now a sub-package with two parts. `Qdata.Classical` measures classical datasets: entropy, intrinsic dimension, mutual information, compressibility, description length, kernel rank and topology. `Qdata.Quantum` measures quantum states and ensembles, and classical data embedded into states: entanglement, multi-information, magic, quantum Fisher information, kernel rank, Fubini–Study topology and expressibility. Both follow C. Pere, arXiv:2509.16410.
 - **Same results.** All 1.x functions keep their names and arguments and return the same results (up to about 1e-15).
 
 ## Features
@@ -44,6 +45,7 @@
   - Option pricing (European, digital, basket) and market and credit risk (expected loss, VaR, CVaR), all with amplitude estimation (QPE-based or iterative).
   - Gate-level state-preparation circuits: distribution loading (Grover–Rudolph with RY and CNOT gates), payoff rotations and comparators.
   - Markowitz portfolio optimization with QAOA, QWOA, CVaR-VQE and Grover Adaptive Search.
+- **Data complexity:** classical metrics and the complexity profile v(D) with rank normalization, and quantum metrics of states, ensembles and embedded data (the interaction vector q(D, φ)).
 - **Algorithm analysis:**
   - Entanglement, coherence and magic (stabilizer Rényi entropy) of states.
   - Gate counts, depth and T-count of circuits.
@@ -62,7 +64,7 @@
 | `Qsun/Qmeas.py` | Measurement and expectation values |
 | `Qsun/Qencodes.py` | Data encodings (amplitude, qubit, dense, ZZFeatureMap, Chebyshev, ...) |
 | `Qsun/Qkernels.py` | State overlap, swap test, Hadamard test, projected quantum kernel |
-| `Qsun/Qdata.py` | Pauli-Z n-body expectations, connected correlators, entanglement entropy |
+| `Qsun/Qdata/` | **Sub-package since Dec 2026:** data complexity metrics, `Classical` (datasets) and `Quantum` (states, ensembles, embedded data; also the Pauli-Z correlators and entanglement entropy of Qsun 1.x) |
 | `Qsun/qcit_gate_walk.py` | 1D/2D quantum walks with Hadamard and Grover coins |
 | `Qsun/Qalgorithms/` | **New in 2.0:** well-known quantum algorithms |
 | `Qsun/Qoptimization/` | **New in 2.0:** quantum optimization algorithms |
@@ -412,6 +414,40 @@ Notes:
 - **Grid errors.** The quantum algorithms estimate the value on the discretized grid. That value approaches Black–Scholes as the grid gets finer and wider (`n_qubits`, `n_std`).
 - **VaR far in the tail.** Neighbouring loss levels can have CDF values closer together than the precision of amplitude estimation, so VaR can come out one grid level away from the exact value.
 
+## Data complexity (`Qsun.Qdata`)
+`Qdata` measures how complex a dataset is, both as classical data and as quantum data. The metrics follow C. Pere, *Does data complexity predict quantum advantage?*, arXiv:2509.16410. Where the paper leaves estimator details open, the defaults follow its public code. All 1.x names still work: `Qdata.PauliZExpectation`, `ConnectedCorrelator`, `EntanglementEntropy`, `intrinsic_dim_from_cov`, `sepctral_complex_kernel` and `kolmogorov_complex`.
+
+| Sub-package / module | Main functions | Metrics |
+|---|---|---|
+| `Classical.Qgeometry` | `intrinsic_dim_pca`, `intrinsic_dim_twonn`, `kernel_effective_rank`, `spectral_complexity` | PCA effective dimension (Σλ)²/Σλ², TwoNN intrinsic dimension, RBF-kernel effective rank (median heuristic), kernel effective dimension Tr(K(K+λI)⁻¹) |
+| `Classical.Qinformation` | `differential_entropy`, `mutual_information`, `pairwise_mutual_information`, `total_correlation`, `higher_order_mutual_information`, `interaction_order` | Kozachenko–Leonenko entropy, KSG mutual information I₂, multi-information I_h (KSG or MINE), interaction order (highest order of a non-negligible joint central moment) |
+| `Classical.Qalgorithmic` | `compression_ratio`, `kolmogorov_complex`, `mdl_autoencoder` | gzip compressibility, autoencoder minimum description length (bits per sample) |
+| `Classical.Qtopology` | `persistence`, `topological_complexity`, `normalized_topological_complexity`, `betti_numbers` | Vietoris–Rips persistent homology. Two complexity measures: the paper's original C_top, and the corrected T*, which excludes H₀, normalizes by the diameter and is scale invariant |
+| `Classical.Qprofile` | `complexity_profile`, `RankNormalizer`, `rank_normalize` | The complexity vector v(D) of 10 components, rank-normalized against a reference set (Eq. 6 of the paper) |
+| `Quantum.Qcorrelators` | `PauliZExpectation`, `ConnectedCorrelator` | n-body ⟨Z…Z⟩ and connected correlators u₂, u₃, u₄ |
+| `Quantum.Qentanglement` | `entanglement_entropy`, `quantum_mutual_information`, `total_correlation`, `EntanglementEntropy` | Entanglement entropy (nats), I(A:B), multi-information |
+| `Quantum.Qresources` | `stabilizer_magic`, `collective_spin_qfi`, `mps_bond_dimension` | Stabilizer Rényi-2 magic, normalized collective-spin quantum Fisher information in [1/n, 1], MPS bond dimension |
+| `Quantum.Qensemble` | `kernel_effective_rank`, `ensemble_entanglement`, `fubini_study_persistence`, `ensemble_expressibility`, `quantum_complexity_profile`, ... | Metrics of a set of states: fidelity-kernel rank, mean entanglement, magic and QFI, Fubini–Study persistent homology Σ(ℓ/(π/2))² (Eq. 8), KL divergence from Haar |
+| `Quantum.Qembedding` | `encode`, `encode_dataset`, `interaction_vector`, `lightcone_width`, `ENCODINGS` | The paper's 10 encodings (angle, ZZ, amplitude, re-uploading) and the interaction vector q(D, φ) of the embedded data |
+
+```python
+import numpy as np
+from Qsun.Qdata import Classical, Quantum
+
+X = np.random.default_rng(0).normal(size=(300, 6))
+print(Classical.complexity_profile(X))           # H, d_pca, d_2nn, I_2, I_h, K, M, R, T, T_star
+print(Classical.intrinsic_dim_twonn(X), Classical.normalized_topological_complexity(X))
+
+ghz = np.zeros(16); ghz[[0, 15]] = 2**-0.5
+print(Quantum.entanglement_entropy(ghz), Quantum.collective_spin_qfi(ghz))    # ln 2, 1.0
+print(Quantum.interaction_vector(X, 'zz-r1-full', n_qubits=4, n_states=100))  # q(D, phi)
+```
+
+Notes:
+- **No new dependency.** Persistent homology uses ripser if it is installed. Otherwise it uses a NumPy column reduction, which handles about 100 points in H₁ and about 40 in H₂, so point clouds are subsampled.
+- **Some estimator details are choices.** The paper's code computes R as an entropy effective rank, and its formula Tr(K(K+λI)⁻¹) is also available, as `spectral_complexity`. I_h uses KSG by default (deterministic, no training); MINE, the paper's estimator, is available with `method='mine'`. The quantum interaction vector adds two components that the paper's code leaves empty: expressibility of the embedded ensemble and Fubini–Study topology. Its locality component is the backward light-cone width of the read-out qubit.
+- The paper's own finding is that these metrics do **not** predict a quantum advantage on its benchmark: the pre-registered R² was negative. Use them to describe datasets, not to predict an advantage.
+
 ## Algorithm analysis (`Qsun.Qanalysis`)
 Quantum algorithms are powered by **resources** (entanglement, coherence and magic, i.e. non-stabilizerness), and their value is measured by **complexity**: how much they cost compared with the best classical method. This sub-package measures both.
 
@@ -534,6 +570,7 @@ Your 1.x code runs unchanged. Keep these points in mind:
     - `Qsignal_processing`: Quantum Signal Processing (phase finding by Newton's method on symmetric phases).
     - `Qsvt`: block encodings, the QSVT sequence as gates or as a matrix, polynomial transformations of singular values or eigenvalues, and a QSVT linear solver.
     - `complexity_profile` now has entries for `hhl`, `qsp` and `qsvt`.
+  - Dec 05, 2026: `Qsun/Qdata.py` became the sub-package `Qsun.Qdata`, with `Classical` and `Quantum` data complexity metrics (arXiv:2509.16410). The old names still import from `Qsun.Qdata`.
   - Dec 05, 2026: new modules in `Qsun.Qfinance`:
     - `Qiterative_estimation`: iterative amplitude estimation (Grinko et al. 2021). It is available as `method='iae'` in `quantum_expectation`, `EuropeanOption`, `BasketOption` and `RiskAnalysis.expected_loss_quantum`, and through `estimate_objective`.
     - `Qstate_preparation`: state-preparation circuits (Grover–Rudolph loading with uniformly controlled RY, exact and linear payoff rotations, comparator, and a gate-level European call with `EuropeanOption.quantum_price_circuit`).
