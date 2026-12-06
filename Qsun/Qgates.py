@@ -472,3 +472,63 @@ def Diagonal(wavefunction, diagonal):
         amplitude *= diagonal
     meta = {'diagonal': diagonal} if wavefunction.qubit_num <= _LOG_DATA_LIMIT else {}
     _record(wavefunction, list(range(wavefunction.qubit_num)) + ['Diag', meta])
+
+"""
+Updated on Saturday Dec 05, 2026: lazy circuits (Qsun.Qsimulator.Circuit)
+A gate called on an object with `_lazy = True` is only written to its log (circuit.visual), in the same format as
+a real gate, without touching any amplitudes: circuits with too many qubits for a state vector can be described
+with the usual gate functions and run later by a simulator chosen for them (MPS, stabilizer, ...).
+"""
+import functools as _functools
+
+_LAZY_ENTRIES = {
+    'H': lambda n: [n, 'H'], 'X': lambda n: [n, 'X'], 'Y': lambda n: [n, 'Y'], 'Z': lambda n: [n, 'Z'],
+    'S': lambda n: [n, 'S'], 'T': lambda n: [n, 'T'], 'Xsquare': lambda n: [n, 'XS'],
+    'RX': lambda n, phi=0: [n, 'RX', phi], 'RY': lambda n, phi=0: [n, 'RY', phi], 'RZ': lambda n, phi=0: [n, 'RZ', phi],
+    'Phase': lambda n, phi=0: [n, 'P', phi],
+    'CRX': lambda c, t, phi=0: [c, t, 'CRX', phi], 'CRY': lambda c, t, phi=0: [c, t, 'CRY', phi],
+    'CRZ': lambda c, t, phi=0: [c, t, 'CRZ', phi], 'CPhase': lambda c, t, phi=0: [c, t, 'CP', phi],
+    'CNOT': lambda c, t: [c, t, 'CX'], 'CCNOT': lambda c1, c2, t: [c1, c2, t, 'CCX'],
+    'OR': lambda c1, c2, t: [c1, c2, t, 'OR'], 'SWAP': lambda a, b: [a, b, 'SWAP'],
+    'CSWAP': lambda c, a, b: [a, b, c, 'CSWAP'], 'ISWAP': lambda a, b: [a, b, 'ISWAP'],
+    'SISWAP': lambda a, b: [a, b, 'SISWAP'],
+    'Unitary': lambda targets, matrix, controls=[]: list(controls) + list(targets) +
+               ['U', {'controls': len(list(controls)), 'matrix': np.asarray(matrix)}],
+    'Permutation': lambda targets, permutation, controls=[]: list(controls) + list(targets) +
+               ['Perm', {'controls': len(list(controls)), 'permutation': np.asarray(permutation, dtype=np.int64)}],
+}
+
+def _lazy_checked(entry, qubit_num):
+    k = next(i for i, x in enumerate(entry) if isinstance(x, str))
+    qubits = [int(q) for q in entry[:k]]
+    _check(qubit_num, *qubits)
+    if len(set(qubits)) != len(qubits):
+        raise TypeError("Control qubit and target qubit must be distinct")
+    return entry
+
+def _lazy(gate):
+    make = _LAZY_ENTRIES[gate.__name__]
+    @_functools.wraps(gate)
+    def wrapper(wavefunction, *args, **kwargs):
+        if getattr(wavefunction, '_lazy', False):
+            wavefunction.visual.append(_lazy_checked(make(*args, **kwargs), wavefunction.qubit_num))
+            return
+        return gate(wavefunction, *args, **kwargs)
+    return wrapper
+
+for _name in _LAZY_ENTRIES:
+    globals()[_name] = _lazy(globals()[_name])
+
+def _lazy_diagonal(gate):
+    @_functools.wraps(gate)
+    def wrapper(wavefunction, diagonal):
+        if getattr(wavefunction, '_lazy', False):
+            diagonal = np.asarray(diagonal)
+            if diagonal.shape != (2**wavefunction.qubit_num,):
+                raise TypeError("The diagonal must have the same length as the amplitude vector")
+            wavefunction.visual.append(list(range(wavefunction.qubit_num)) + ['Diag', {'diagonal': diagonal}])
+            return
+        return gate(wavefunction, diagonal)
+    return wrapper
+
+Diagonal = _lazy_diagonal(Diagonal)

@@ -3,7 +3,8 @@
 Created on Thursday Dec 03, 2026
 
 Complexity-theoretic analysis of quantum algorithms and circuits
-    - simulation_cost  : cost of simulating the circuit classically with different methods
+    - simulation_cost  : cost of simulating the circuit classically with different methods (the simulators of
+                         Qsun.Qsimulator: state vector, stabilizer, Clifford+T, MPS, sparse), from the gate log
           state vector            : memory 16 * 2^n bytes, ~ gates * 2^n operations
           stabilizer (Gottesman-Knill) : polynomial, only for Clifford circuits
           stabilizer rank (Clifford+T) : exact ~ 2^{0.468 t} (Bravyi-Smith-Smolin), approximate ~ 2^{0.228 t}
@@ -43,35 +44,52 @@ def _pow2(x):
     """2**x as a float, inf when it does not fit (very large T-counts)"""
     return 2.0**x if x < 1000 else float('inf')
 
-def simulation_cost(wavefunction, epsilon=1e-3):
-    """estimated cost of classical simulation methods for the circuit that produced the wavefunction (dict)"""
+def simulation_cost(wavefunction, epsilon=1e-3, max_memory=8*2**30, max_bond=256, max_terms=2**20):
+    """estimated cost of classical simulation methods for a circuit (dict)
+    wavefunction: a Qsun circuit already run (its gate log, and its final state for the exact MPS bond dimensions),
+                  or a lazy Qsun.Qsimulator.Circuit (only the gate log: estimates before any simulation)
+    returns dict(resources, methods, cheapest_method, cheapest_exact_method)
+        methods: state_vector, stabilizer (Gottesman-Knill), stabilizer_rank (theoretical cost with optimal
+                 decompositions, Bravyi-Smith-Smolin / Bravyi-Gosset), clifford_t, mps, sparse (the simulators
+                 of Qsun.Qsimulator), each with memory (bytes), operations and applicable
+        cheapest_method: the cheapest applicable method of Qsun.Qsimulator within max_memory, that is exact
+                 (an MPS that would need more than max_bond is not exact)
+    Updated on Saturday Dec 05, 2026: estimates from the gate log for every Qsun.Qsimulator method (also for lazy
+    circuits), memory limit, and the sparse and Clifford+T simulators"""
+    from Qsun.Qsimulator.Qcost import estimate_costs, choose
     r = circuit_resources(wavefunction, epsilon)
     n, gates = r['qubits'], r['gates']
     t = r['t_count_estimate']
-    methods = {'state_vector': {'memory': _bytes(16*2**n), 'operations': gates*_pow2(n)}}
-    if r['black_boxes']:
-        methods['stabilizer'] = {'applicable': False, 'reason': 'black-box gates (Unitary, Diagonal, oracles) are not decomposed'}
-    elif r['is_clifford']:
-        methods['stabilizer'] = {'applicable': True, 'method': 'Gottesman-Knill tableau',
-                                 'memory': _bytes(2*n*(2*n + 1)/8), 'operations': float(gates*n)}
-    else:
-        methods['stabilizer_rank'] = {'applicable': True, 't_count': t,
+    estimates = estimate_costs(wavefunction.visual, n, max_bond, max_terms)
+    methods = {}
+    for name, m in estimates.items():
+        if isinstance(m, dict):
+            methods[name] = dict(m)
+            methods[name]['memory_bytes'] = m['memory']
+            methods[name]['memory'] = _bytes(m['memory'])
+    if 'stabilizer' in methods and methods['stabilizer']['applicable']:
+        methods['stabilizer']['method'] = 'Gottesman-Knill tableau'
+    if not r['is_clifford']:
+        methods['stabilizer_rank'] = {'applicable': False, 't_count': t,
                                       'exact_operations': _pow2(0.468*t)*gates*n**3,
-                                      'approximate_operations': _pow2(0.228*t)*gates*n**3}
-    if n >= 2:
-        chi = [schmidt_rank(wavefunction, range(k + 1)) for k in range(n - 1)]
-        bonds = [1] + chi + [1]
-        methods['mps'] = {'bond_dimensions': chi, 'max_bond_dimension': int(max(chi)),
-                          'memory': _bytes(sum(16*2*bonds[k]*bonds[k+1] for k in range(n))),
-                          'note': 'bond dimensions of the final state (intermediate states may need more)'}
-    costs = {'state_vector': methods['state_vector']['operations']}
-    if methods.get('stabilizer', {}).get('applicable'):
-        costs['stabilizer'] = methods['stabilizer']['operations']
-    if 'stabilizer_rank' in methods:
-        costs['stabilizer_rank'] = methods['stabilizer_rank']['approximate_operations']
-    if 'mps' in methods:
-        costs['mps'] = float(gates*n*methods['mps']['max_bond_dimension']**3)
-    return {'resources': r, 'methods': methods, 'cheapest_method': min(costs, key=costs.get)}
+                                      'approximate_operations': _pow2(0.228*t)*gates*n**3,
+                                      'note': 'theoretical cost with optimal stabilizer decompositions (not implemented); '
+                                              'Qsun.Qsimulator uses the clifford_t method'}
+    has_state = not getattr(wavefunction, '_lazy', False)
+    if n >= 2 and 'mps' in methods:
+        if has_state and n <= 26:
+            chi = [schmidt_rank(wavefunction, range(k + 1)) for k in range(n - 1)]
+            methods['mps']['bond_dimensions'] = chi
+            methods['mps']['max_bond_dimension'] = int(max(chi))
+            methods['mps']['note'] = 'bond dimensions of the final state (intermediate states may need more)'
+        else:
+            methods['mps']['bond_dimensions'] = methods['mps']['bond_dimension_bound']
+            methods['mps']['max_bond_dimension'] = methods['mps']['max_bond_bound']
+            methods['mps']['note'] = 'upper bounds from the gate log'
+    ops = {name: estimates[name] for name in estimates if isinstance(estimates[name], dict)}
+    return {'resources': r, 'methods': methods,
+            'cheapest_method': choose(ops, max_memory, exact=True),
+            'cheapest_any_method': choose(ops, max_memory, exact=False)}
 
 def query_complexity(algorithm, n=None, N=None, marked=1, epsilon=None):
     """quantum vs classical number of oracle queries (or samples / gates for Shor) -> dict"""

@@ -23,6 +23,7 @@
 - **New measurements.** `register_probabilities` and `measure_register` measure only some of the qubits, and `pauli_string_expectation` gives ⟨P⟩ for any Pauli string such as `'XZIY'`.
 - **Better circuit drawings.** `visual_circuit()` packs gates into columns, shows angles (as multiples of π where possible), uses proper control, target and swap symbols, and wraps long circuits. The new `draw()` makes a matplotlib figure.
 - **Faster analysis tools.** `Qdata` (n-body correlators, reduced density matrices) and `Qkernels` (swap and Hadamard tests) are vectorized too.
+- **Simulators for large circuits (`Qsun.Qsimulator`).** Lazy circuits record gates without a state vector, so they can have hundreds of qubits. They run on a stabilizer (Clifford), Clifford+T, matrix-product-state, sparse or state-vector simulator. `simulate(circuit)` picks the cheapest one using `Qanalysis.simulation_cost`.
 - **Data complexity (`Qsun.Qdata`).** It is now a sub-package with two parts. `Qdata.Classical` measures classical datasets: entropy, intrinsic dimension, mutual information, compressibility, description length, kernel rank and topology. `Qdata.Quantum` measures quantum states and ensembles, and classical data embedded into states: entanglement, multi-information, magic, quantum Fisher information, kernel rank, Fubini–Study topology and expressibility. Both follow C. Pere, arXiv:2509.16410.
 - **Same results.** All 1.x functions keep their names and arguments and return the same results (up to about 1e-15).
 
@@ -45,6 +46,7 @@
   - Option pricing (European, digital, basket) and market and credit risk (expected loss, VaR, CVaR), all with amplitude estimation (QPE-based or iterative).
   - Gate-level state-preparation circuits: distribution loading (Grover–Rudolph with RY and CNOT gates), payoff rotations and comparators.
   - Markowitz portfolio optimization with QAOA, QWOA, CVaR-VQE and Grover Adaptive Search.
+- **Simulators:** state vector, stabilizer (Gottesman–Knill), Clifford+T (sum of Paulis on a stabilizer state), matrix product states with truncation, and sparse states, with an automatic choice of the cheapest.
 - **Data complexity:** classical metrics and the complexity profile v(D) with rank normalization, and quantum metrics of states, ensembles and embedded data (the interaction vector q(D, φ)).
 - **Algorithm analysis:**
   - Entanglement, coherence and magic (stabilizer Rényi entropy) of states.
@@ -64,6 +66,7 @@
 | `Qsun/Qmeas.py` | Measurement and expectation values |
 | `Qsun/Qencodes.py` | Data encodings (amplitude, qubit, dense, ZZFeatureMap, Chebyshev, ...) |
 | `Qsun/Qkernels.py` | State overlap, swap test, Hadamard test, projected quantum kernel |
+| `Qsun/Qsimulator/` | **New in Dec 2026:** lazy circuits and simulators beyond the state vector (stabilizer, Clifford+T, MPS, sparse), with an automatic choice |
 | `Qsun/Qdata/` | **Sub-package since Dec 2026:** data complexity metrics, `Classical` (datasets) and `Quantum` (states, ensembles, embedded data; also the Pauli-Z correlators and entanglement entropy of Qsun 1.x) |
 | `Qsun/qcit_gate_walk.py` | 1D/2D quantum walks with Hadamard and Grover coins |
 | `Qsun/Qalgorithms/` | **New in 2.0:** well-known quantum algorithms |
@@ -448,6 +451,49 @@ Notes:
 - **Some estimator details are choices.** The paper's code computes R as an entropy effective rank, and its formula Tr(K(K+λI)⁻¹) is also available, as `spectral_complexity`. I_h uses KSG by default (deterministic, no training); MINE, the paper's estimator, is available with `method='mine'`. The quantum interaction vector adds two components that the paper's code leaves empty: expressibility of the embedded ensemble and Fubini–Study topology. Its locality component is the backward light-cone width of the read-out qubit.
 - The paper's own finding is that these metrics do **not** predict a quantum advantage on its benchmark: the pre-registered R² was negative. Use them to describe datasets, not to predict an advantage.
 
+## Simulators (`Qsun.Qsimulator`)
+A state vector needs 16·2ⁿ bytes, so it stops at about 30 qubits. Many circuits have structure that a different simulator can exploit. `Qsimulator` provides five simulators behind the same interface, and `simulate` picks the cheapest one for each circuit.
+
+| Method | Class | Best for | Cost |
+|---|---|---|---|
+| `state_vector` | `StateVectorSimulator` | any circuit up to about 30 qubits | 16·2ⁿ bytes, ~2ⁿ operations per gate |
+| `stabilizer` | `CliffordTSimulator(n, clifford_only=True)` | Clifford circuits (H, S, CNOT, CZ, SWAP, iSWAP, Paulis, rotations by multiples of π/2), any n | O(n) per gate (Gottesman–Knill) |
+| `clifford_t` | `CliffordTSimulator` | Clifford circuits with a few T gates or other small non-Clifford gates, any n | the state is Σ c_b Q_b \|S⟩: Pauli operators on one stabilizer state; each T doubles the number of terms (≤ 2ᵗ), and Clifford gates never add terms |
+| `mps` | `MPSSimulator` | low-entanglement circuits (shallow, 1D, product-like), hundreds of qubits | O(n χ²) memory and O(χ³) per gate for bond dimension χ; truncation with `max_bond` and `cutoff` |
+| `sparse` | `SparseSimulator` | nearly classical circuits (reversible arithmetic, oracles, few Hadamards), up to 62 qubits | O(number of non-zero amplitudes) per gate |
+
+```python
+from Qsun.Qgates import H, CNOT, T
+from Qsun.Qsimulator import Circuit, simulate
+
+c = Circuit(300)                     # lazy: only the gate list is stored
+H(c, 0)                              # the usual Qsun gates record on it
+for q in range(299):
+    CNOT(c, q, q + 1)
+T(c, 0)
+
+result = simulate(c)                 # method='auto': cheapest exact simulator from Qanalysis.simulation_cost
+print(result.chosen_method)          # 'mps': bond dimension 2 (clifford_t, with 2 stabilizer terms, is close)
+print(result.expectation('X'*300))   # 0.7071... = cos(pi/4)
+print(result.sample(5, seed=0))      # (['000...0', '111...1'], counts)
+print({m: v['operations'] for m, v in result.cost['methods'].items() if v.get('applicable')})
+
+mps = simulate(c, 'mps', max_bond=64) # force a method; every result has amplitude, probability, sample,
+print(mps.bond_dimensions()[:5])      # expectation, statevector (small n) and its own diagnostics
+```
+
+Notes:
+- **Choosing a method.** `Qanalysis.simulation_cost(circuit)` now estimates the memory and number of operations of every simulator from the gate log alone, before anything is simulated. It works on a lazy `Circuit` or on a circuit already run. It uses:
+  - whether each gate is Clifford, from its matrix;
+  - the number of Pauli terms of each non-Clifford gate;
+  - an operator-Schmidt-rank bound on the MPS bond dimension across every cut;
+  - the growth of the number of non-zero amplitudes.
+
+  `cheapest_method` is the cheapest exact method that fits in `max_memory`. `cheapest_any_method` also allows a truncated MPS. These are upper bounds: interference can make the real cost lower.
+- **Lazy circuits.** A gate called on a `Circuit` is written to its log in the same format as on a real circuit, so drawings, `circuit_resources` and `Qnoise` work on it. `Circuit.from_wavefunction(circuit)` copies the log of a circuit that was already built. Functions that read amplitudes directly (for example Grover's `phase_oracle`) need a real state vector.
+- **Global phase.** The stabilizer and Clifford+T simulators are exact up to a global phase. Clifford+T sampling enumerates the support of the state, so it is limited when the support is huge; amplitudes and Pauli expectations work for any n.
+- **Cost of the recording hook.** Gates on ordinary circuits are about 0.25 µs slower per call (about 6% on 4 qubits), because each one checks whether its circuit is lazy.
+
 ## Algorithm analysis (`Qsun.Qanalysis`)
 Quantum algorithms are powered by **resources** (entanglement, coherence and magic, i.e. non-stabilizerness), and their value is measured by **complexity**: how much they cost compared with the best classical method. This sub-package measures both.
 
@@ -456,7 +502,7 @@ Quantum algorithms are powered by **resources** (entanglement, coherence and mag
 | `Qentanglement` | `entanglement_entropy`, `schmidt_rank`, `negativity`, `log_negativity`, `meyer_wallach`, `concurrence`, `entanglement_profile` | Entanglement of a state across cuts, between pairs, and globally |
 | `Qresources` | `l1_coherence`, `relative_entropy_coherence`, `participation_ratio`, `pauli_spectrum`, `stabilizer_renyi_entropy`, `is_stabilizer_state` | Coherence and magic. Magic (non-stabilizerness) is the resource Clifford circuits lack |
 | `Qcircuit_cost` | `circuit_resources` | Gate counts, depth, 2-qubit depth, parameters, Clifford vs non-Clifford gates, T-count estimate, connectivity |
-| `Qcomplexity` | `simulation_cost`, `query_complexity`, `complexity_profile`, `fit_scaling`, `COMPLEXITY_CLASSES` | Classical-simulation cost (state vector, Gottesman–Knill, stabilizer rank, MPS), quantum vs classical queries, speed-up type and caveats for 16 algorithms, polynomial vs exponential fits |
+| `Qcomplexity` | `simulation_cost`, `query_complexity`, `complexity_profile`, `fit_scaling`, `COMPLEXITY_CLASSES` | Classical-simulation cost of every `Qsimulator` method (state vector, stabilizer, Clifford+T, MPS, sparse) estimated from the gate log, plus the theoretical stabilizer-rank cost, quantum vs classical queries, speed-up type and caveats for 16 algorithms, polynomial vs exponential fits |
 | `Qexpressibility` | `expressibility`, `entangling_capability`, `gradient_variance`, `barren_plateau_scan` | Diagnostics of variational circuits |
 
 ```python
@@ -570,6 +616,7 @@ Your 1.x code runs unchanged. Keep these points in mind:
     - `Qsignal_processing`: Quantum Signal Processing (phase finding by Newton's method on symmetric phases).
     - `Qsvt`: block encodings, the QSVT sequence as gates or as a matrix, polynomial transformations of singular values or eigenvalues, and a QSVT linear solver.
     - `complexity_profile` now has entries for `hhl`, `qsp` and `qsvt`.
+  - Dec 05, 2026: new sub-package `Qsun.Qsimulator`. It adds lazy circuits and stabilizer, Clifford+T, MPS, sparse and state-vector simulators behind one interface. `simulate(circuit)` chooses the cheapest, and `Qanalysis.simulation_cost` now estimates every method from the gate log.
   - Dec 05, 2026: `Qsun/Qdata.py` became the sub-package `Qsun.Qdata`, with `Classical` and `Quantum` data complexity metrics (arXiv:2509.16410). The old names still import from `Qsun.Qdata`.
   - Dec 05, 2026: new modules in `Qsun.Qfinance`:
     - `Qiterative_estimation`: iterative amplitude estimation (Grinko et al. 2021). It is available as `method='iae'` in `quantum_expectation`, `EuropeanOption`, `BasketOption` and `RiskAnalysis.expected_loss_quantum`, and through `estimate_objective`.
