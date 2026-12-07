@@ -17,12 +17,42 @@ All gates are vectorized with NumPy and applied in place on the amplitude vector
     - no Python loop over the 2**n basis states
     - no list of bitstrings, no new 2**n array per gate
 Qubit 0 is the most significant bit (same convention as before).
+
+Updated on Monday Dec 07, 2026: with the 'jax' backend the amplitude is a JAX array; every gate computes a new
+array with the pure kernels of Qsun.Qjax and stores it back in the wavefunction, and gate angles may be traced
+values (jax.jit / jax.grad over the angles of a circuit).
 """
+def _cos_sin(phi):
+    """cos(phi/2), sin(phi/2) with cmath, or with jax.numpy when phi is a JAX array / tracer"""
+    if Qbackend.is_jax(phi):
+        import jax.numpy as jnp
+        return jnp.cos(phi/2), jnp.sin(phi/2)
+    return cmath.cos(phi/2), cmath.sin(phi/2)
+
+def _exp_i(phi):
+    """exp(1j*phi) with cmath, or with jax.numpy when phi is a JAX array / tracer"""
+    if Qbackend.is_jax(phi):
+        import jax.numpy as jnp
+        return jnp.exp(1j*phi)
+    return cmath.exp(1j*phi)
+
+def _matrix(rows):
+    """a nested list of entries as an array (jax.numpy when an entry is traced)"""
+    if any(Qbackend.is_jax(x) for row in rows for x in row):
+        import jax.numpy as jnp
+        return jnp.stack([jnp.stack([jnp.asarray(x, dtype=complex) for x in row]) for row in rows])
+    return rows
+
 def _amplitude(wavefunction):
     """return the amplitude as a contiguous complex array (stored back in the wavefunction)
     pending fused gates are applied first; CuPy arrays stay on the GPU"""
     amplitude = wavefunction.amplitude
     xp = Qbackend.array_module(amplitude)
+    if Qbackend.is_jax(amplitude):
+        if not xp.iscomplexobj(amplitude):
+            amplitude = amplitude.astype(complex)
+            wavefunction.amplitude = amplitude
+        return amplitude
     if xp is np:
         if not (isinstance(amplitude, np.ndarray) and np.iscomplexobj(amplitude) and amplitude.flags.c_contiguous):
             amplitude = np.ascontiguousarray(amplitude, dtype = complex)
@@ -120,7 +150,14 @@ def _apply(wavefunction, target, matrix, controls={}):
         pending = wavefunction._pending
         pending[target] = m @ pending[target] if target in pending else m
         return
-    _apply_raw(_amplitude(wavefunction), wavefunction.qubit_num, target, matrix, controls)
+    amplitude = _amplitude(wavefunction)
+    if Qbackend.is_jax(amplitude):
+        from Qsun import Qjax
+        _check(wavefunction.qubit_num, target, *controls.keys())
+        wavefunction.amplitude = Qjax.apply_matrix(amplitude, _matrix(matrix), wavefunction.qubit_num, (target,),
+                                                   tuple(controls.items()))
+        return
+    _apply_raw(amplitude, wavefunction.qubit_num, target, matrix, controls)
 
 def _flush(wavefunction):
     """apply the pending fused single-qubit gates of a wavefunction"""
@@ -178,6 +215,12 @@ def _swap(wavefunction, target_1, target_2, phase=1, controls={}):
     amplitude = _amplitude(wavefunction)
     qubit_num = wavefunction.qubit_num
     _check(qubit_num, target_1, target_2, *controls.keys())
+    if Qbackend.is_jax(amplitude):
+        from Qsun import Qjax
+        matrix = [[1, 0, 0, 0], [0, 0, phase, 0], [0, phase, 0, 0], [0, 0, 0, 1]]
+        wavefunction.amplitude = Qjax.apply_matrix(amplitude, _matrix(matrix), qubit_num, (target_1, target_2),
+                                                   tuple(controls.items()))
+        return
     if _use_compiled(amplitude):
         from Qsun import Qcompiled
         fixed, value = _bits(qubit_num, [target_1, target_2], controls)
@@ -218,19 +261,19 @@ def Z(wavefunction, n):
 
 def RX(wavefunction, n, phi=0):
     """Rotation around X-axis gate"""
-    c, s = cmath.cos(phi/2), cmath.sin(phi/2)
+    c, s = _cos_sin(phi)
     _apply(wavefunction, n, [[c, -1j*s], [-1j*s, c]])
     _record(wavefunction, [n, 'RX', phi])
 
 def RY(wavefunction, n, phi=0):
     """Rotation around Y-axis gate"""
-    c, s = cmath.cos(phi/2), cmath.sin(phi/2)
+    c, s = _cos_sin(phi)
     _apply(wavefunction, n, [[c, -s], [s, c]])
     _record(wavefunction, [n, 'RY', phi])
 
 def RZ(wavefunction, n, phi=0):
     """Rotation around Z-axis gate"""
-    _apply(wavefunction, n, [[cmath.exp(-1j*phi/2), 0], [0, cmath.exp(1j*phi/2)]])
+    _apply(wavefunction, n, [[_exp_i(-phi/2), 0], [0, _exp_i(phi/2)]])
     _record(wavefunction, [n, 'RZ', phi])
 """
 
@@ -244,26 +287,26 @@ def _distinct(control, target):
 def CRX(wavefunction, control, target, phi=0):
     """ Controlled RX gate - implements controlled rotation around X-axis."""
     _distinct(control, target)
-    c, s = cmath.cos(phi/2), cmath.sin(phi/2)
+    c, s = _cos_sin(phi)
     _apply(wavefunction, target, [[c, -1j*s], [-1j*s, c]], {control: 1})
     _record(wavefunction, [control, target, 'CRX', phi])
 
 def CRY(wavefunction, control, target, phi=0):
     """ Controlled RY gate - implements controlled rotation around Y-axis."""
     _distinct(control, target)
-    c, s = cmath.cos(phi/2), cmath.sin(phi/2)
+    c, s = _cos_sin(phi)
     _apply(wavefunction, target, [[c, -s], [s, c]], {control: 1})
     _record(wavefunction, [control, target, 'CRY', phi])
 
 def CRZ(wavefunction, control, target, phi=0):
     """Controlled RZ gate - implements controlled rotation around Z-axis"""
     _distinct(control, target)
-    _apply(wavefunction, target, [[cmath.exp(-1j*phi/2), 0], [0, cmath.exp(1j*phi/2)]], {control: 1})
+    _apply(wavefunction, target, [[_exp_i(-phi/2), 0], [0, _exp_i(phi/2)]], {control: 1})
     _record(wavefunction, [control, target, 'CRZ', phi])
 
 def Phase(wavefunction, n, phi=0):
     """PHASE gate"""
-    _apply(wavefunction, n, [[1, 0], [0, cmath.exp(1j*phi)]])
+    _apply(wavefunction, n, [[1, 0], [0, _exp_i(phi)]])
     _record(wavefunction, [n, 'P', phi])
 
 def S(wavefunction, n):
@@ -290,7 +333,7 @@ def CNOT(wavefunction, control, target):
 def CPhase(wavefunction, control, target, phi=0):
     """Controlled PHASE gate"""
     _distinct(control, target)
-    _apply(wavefunction, target, [[1, 0], [0, cmath.exp(1j*phi)]], {control: 1})
+    _apply(wavefunction, target, [[1, 0], [0, _exp_i(phi)]], {control: 1})
     _record(wavefunction, [control, target, 'CP', phi])
 
 def CCNOT(wavefunction, control_1, control_2, target):
@@ -344,7 +387,7 @@ def SISWAP(wavefunction, target_1, target_2):
     qubit_num = wavefunction.qubit_num
     _check(qubit_num, target_1, target_2)
     c = 1.0 / np.sqrt(2.0)
-    if _use_compiled(amplitude):
+    if _use_compiled(amplitude) or Qbackend.is_jax(amplitude):
         _matrix_on(wavefunction, [target_1, target_2],
                    np.array([[1, 0, 0, 0], [0, c, 1j*c, 0], [0, 1j*c, c, 0], [0, 0, 0, 1]], dtype=complex))
         _record(wavefunction, [target_1, target_2, 'SISWAP'])
@@ -369,13 +412,13 @@ def E(wavefunction, p, n):
     qubit_num = wavefunction.qubit_num
     _check(qubit_num, n)
     view, axis = _split(amplitude, qubit_num, [n])
-    prob = np.abs(view)**2
+    prob = Qbackend.array_module(view).abs(view)**2
     new_amplitude = (1-p/2)*prob + (p/2)*prob[:, ::-1, :]
-    new_amplitude = np.sqrt(new_amplitude).astype(amplitude.dtype).reshape(-1)
+    xp = Qbackend.array_module(amplitude)
+    new_amplitude = xp.sqrt(new_amplitude).astype(amplitude.dtype).reshape(-1)
     # same sign convention as before: negative if real < 0 (or real == 0 and imag < 0)
     negative = (amplitude.real < 0) | ((amplitude.real == 0) & (amplitude.imag < 0))
-    new_amplitude[negative] *= -1
-    wavefunction.amplitude = new_amplitude
+    wavefunction.amplitude = xp.where(negative, -new_amplitude, new_amplitude)
 
 def E_all(wavefunction, p_noise, qubit_num):
     if p_noise > 0:
@@ -407,6 +450,15 @@ def _matrix_on(wavefunction, targets, matrix, controls=()):
     targets = list(targets)
     k = len(targets)
     amplitude = _amplitude(wavefunction)
+    if Qbackend.is_jax(amplitude):
+        from Qsun import Qjax
+        controls = list(controls)
+        _check(wavefunction.qubit_num, *targets, *controls)
+        if len(set(targets + controls)) != len(targets) + len(controls):
+            raise TypeError("Control qubit and target qubit must be distinct")
+        wavefunction.amplitude = Qjax.apply_matrix(amplitude, matrix, wavefunction.qubit_num, tuple(targets),
+                                                   tuple((c, 1) for c in controls))
+        return
     if _use_compiled(amplitude) and k <= 8:
         from Qsun import Qcompiled
         qubit_num = wavefunction.qubit_num
@@ -430,7 +482,7 @@ def Unitary(wavefunction, targets, matrix, controls=[]):
     """apply a 2**k x 2**k unitary matrix on the k target qubits (targets[0] is the most significant bit),
     only on the basis states where every control qubit is |1>"""
     targets = list(targets)
-    matrix = np.asarray(matrix)
+    matrix = matrix if Qbackend.is_jax(matrix) else np.asarray(matrix)
     if matrix.shape != (2**len(targets), 2**len(targets)):
         raise TypeError("The matrix must have the shape (2**len(targets), 2**len(targets))")
     _matrix_on(wavefunction, targets, matrix, controls)
@@ -447,6 +499,14 @@ def Permutation(wavefunction, targets, permutation, controls=[]):
     permutation = np.asarray(permutation, dtype=np.int64)
     if len(permutation) != 2**len(targets) or not np.array_equal(np.sort(permutation), np.arange(2**len(targets))):
         raise TypeError("permutation must be a permutation of range(2**len(targets))")
+    amplitude = _amplitude(wavefunction)
+    if Qbackend.is_jax(amplitude):
+        from Qsun import Qjax
+        _register(wavefunction, targets, controls)           # index checks
+        wavefunction.amplitude = Qjax.apply_permutation(amplitude, permutation, wavefunction.qubit_num, tuple(targets),
+                                                        tuple((c, 1) for c in controls))
+        _record(wavefunction, list(controls) + targets + ['Perm', {'controls': len(list(controls)), 'permutation': permutation}])
+        return
     sub = _register(wavefunction, targets, controls)
     xp = Qbackend.array_module(sub)
     flat = sub.reshape(2**len(targets), -1)
@@ -465,7 +525,10 @@ def Diagonal(wavefunction, diagonal):
     diagonal = xp.asarray(diagonal)
     if diagonal.shape != amplitude.shape:
         raise TypeError("The diagonal must have the same length as the amplitude vector")
-    if _use_compiled(amplitude):
+    if Qbackend.is_jax(amplitude):
+        from Qsun import Qjax
+        wavefunction.amplitude = Qjax.apply_diagonal(amplitude, diagonal)
+    elif _use_compiled(amplitude):
         from Qsun import Qcompiled
         Qcompiled.kernel('multiply', amplitude.size)(amplitude, np.ascontiguousarray(diagonal, dtype=amplitude.dtype))
     else:

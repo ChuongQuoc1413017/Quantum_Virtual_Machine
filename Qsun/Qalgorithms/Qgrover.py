@@ -9,6 +9,7 @@ One Grover iteration = phase oracle (|x> -> -|x> if x is marked) + diffusion (2|
 Reference: L. K. Grover, Proc. 28th ACM STOC, 212 (1996), arXiv:quant-ph/9605043
 """
 import numpy as np
+from Qsun.Qbackend import is_jax
 from Qsun.Qcircuit import Qubit
 from Qsun.Qgates import H, _amplitude, _record, _LOG_DATA_LIMIT
 from Qsun.Qmeas import measure_all
@@ -27,16 +28,22 @@ def phase_oracle(wavefunction, marked):
     """Oracle: flip the sign of the marked basis states"""
     amplitude = _amplitude(wavefunction)
     index = _to_index(marked, wavefunction.qubit_num)
-    amplitude[index] *= -1
+    if is_jax(amplitude):                      # JAX arrays are immutable: store the new array
+        wavefunction.amplitude = amplitude.at[index].multiply(-1)
+    else:
+        amplitude[index] *= -1
     meta = {'marked': index} if wavefunction.qubit_num <= _LOG_DATA_LIMIT else {}
     _record(wavefunction, list(range(wavefunction.qubit_num)) + ['Oracle', meta])
 
 def diffusion(wavefunction):
     """Grover diffusion 2|s><s| - I = H^n (2|0><0| - I) H^n, i.e. inversion about the mean"""
     amplitude = _amplitude(wavefunction)
-    mean = np.mean(amplitude)
-    amplitude *= -1
-    amplitude += 2*mean
+    if is_jax(amplitude):
+        wavefunction.amplitude = 2*amplitude.mean() - amplitude
+    else:
+        mean = np.mean(amplitude)
+        amplitude *= -1
+        amplitude += 2*mean
     _record(wavefunction, list(range(wavefunction.qubit_num)) + ['Diffusion'])
 
 def optimal_iterations(qubit_num, n_marked):

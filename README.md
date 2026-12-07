@@ -177,6 +177,7 @@ set_backend('numba')                       # compiled kernels on all CPU cores +
 set_backend('numba', threads=4)            # limit the number of threads
 set_backend('numpy', threads=8)            # NumPy, with large registers split over a thread pool
 set_backend('cupy')                        # state vector on an NVIDIA GPU (CuPy arrays)
+set_backend('jax')                         # JAX arrays: circuits work with jax.jit, jax.grad and jax.vmap
 set_backend('numpy')                       # back to the default
 print(get_backend())                       # {'name': 'numpy', 'threads': 1, 'fusion': False}
 ```
@@ -185,9 +186,21 @@ print(get_backend())                       # {'name': 'numpy', 'threads': 1, 'fu
 | `'numpy'` (default) | NumPy | In-place NumPy kernels. With `threads > 1`, large registers are split into blocks processed by a thread pool. |
 | `'numba'` | `pip install numba` | Compiled kernels: multithreaded (`numba.prange`) from 2¹⁴ amplitudes, serial below. Gates with controls only visit the amplitudes where the controls are set (2ⁿ⁻ᶜ work instead of 2ⁿ). The first run compiles the kernels; they are cached on disk after that. |
 | `'cupy'` | an NVIDIA GPU and `pip install cupy-cuda12x` | The amplitudes stay on the GPU. `Qgates`, `Qmeas` and `Qwave` work on them, and samples are returned as NumPy arrays. |
+| `'jax'` | `pip install jax` (or `jax[cuda12]` for GPU) | Pure kernels (`Qsun/Qjax.py`): every gate returns a new array, so a function that builds a circuit with the usual gates can be differentiated, compiled and batched over its angles. Turns on JAX double precision (`jax_enable_x64`). No gate fusion (XLA fuses a jitted circuit itself). `pauli_expectation` and `pauli_string_expectation` return JAX scalars. |
 
 - **Gate fusion** (`fusion=True`, the default for `'numba'` and `'cupy'`): consecutive single-qubit gates on the same qubit are multiplied into one 2×2 matrix. That matrix is applied when the state is next needed, for example when you read `circuit.amplitude`, measure, or apply a controlled or multi-qubit gate. This means fewer passes over the state vector. Fusion is used from 12 qubits on, because on smaller registers the bookkeeping costs more than it saves.
 - **Other sub-packages** (`Qalgorithms`, `Qml`, ...) expect NumPy arrays. Use `to_numpy(circuit.amplitude)` with the CuPy backend, or switch back with `set_backend('numpy')`.
+- **JAX example:**
+  ```python
+  import jax, jax.numpy as jnp
+  set_backend('jax')
+  def energy(theta):
+      circuit = Qubit(2)
+      RY(circuit, 0, theta[0]); CNOT(circuit, 0, 1); RX(circuit, 1, theta[1])
+      return pauli_string_expectation(circuit, 'ZZ')
+  value, gradient = jax.jit(jax.value_and_grad(energy))(jnp.array([0.3, 1.2]))
+  ```
+  With JAX, the core modules (`Qgates`, `Qmeas`, `Qwave`), Grover oracles, diffusion and the QWOA walks work. Other sub-packages still write into the amplitude array in place, and some only work on NumPy arrays.
 - The CuPy backend has been checked with a CPU stand-in for CuPy. It has not been run on a real NVIDIA GPU, because the benchmark machine has none.
 
 ### General gates
@@ -576,6 +589,7 @@ Your 1.x code runs unchanged. Keep these points in mind:
     - gate fusion of single-qubit gates;
     - multithreading for the NumPy backend;
     - GPU state vectors with CuPy through the same API.
+  - JAX backend (`set_backend('jax')`, `Qsun/Qjax.py`): pure gate kernels, traced gate angles and matrices, `jax.jit` / `jax.grad` / `jax.vmap` over circuits built with the usual gate API.
   - The basis bitstrings are built only when needed. Added `Qubit(n, dtype=...)` and `wavefunction.qubit_num`.
   - New gates `Unitary`, `CUnitary` and `Permutation`. New measurements `register_probabilities` and `measure_register`.
   - New sub-package `Qsun.Qalgorithms`: QFT, QPE, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani and Quantum Monte Carlo (amplitude estimation).

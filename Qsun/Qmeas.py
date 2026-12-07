@@ -8,7 +8,11 @@ import numpy as np
 import math
 from Qsun.Qwave import basis_states
 from Qsun.Qgates import _amplitude, _check, _split, _slice
-from Qsun.Qbackend import to_numpy, array_module
+from Qsun.Qbackend import to_numpy, array_module, is_jax
+
+def _scalar(value):
+    """a Python float, or a JAX scalar with the 'jax' backend (so jax.grad / jax.jit can trace expectations)"""
+    return value if is_jax(value) else float(value)
 
 """
 Updated on Thursday Dec 03, 2026: vectorized with NumPy (no loop over the 2**n basis states)
@@ -45,6 +49,12 @@ def collapse_one(wavefunction, n):
     prob_0, view, axis = _prob_0(wavefunction, n)
     prob_0 = min(max(prob_0, 0.0), 1.0)          # rounding can give 1 + 1e-12
     result_measure = np.random.choice(['0', '1'], 1, p = [prob_0, 1 - prob_0])[0]
+    if is_jax(view):
+        from Qsun import Qjax
+        value = int(result_measure)
+        wavefunction.amplitude = Qjax.collapse(wavefunction.amplitude, wavefunction.qubit_num, n, value,
+                                               prob_0 if value == 0 else 1 - prob_0)
+        return value
     if result_measure == '0':
         _slice(view, axis, {n: 1})[...] = 0
         wavefunction.amplitude /= math.sqrt(prob_0)
@@ -88,7 +98,7 @@ def pauli_expectation(wavefunction, qubit_idx, pauli_type):
     else:
         raise TypeError("pauli_type must be 'X', 'Y' or 'Z'")
 
-    return float(expectation)
+    return _scalar(expectation)
 
 """ 
 Updated on Thursday Dec 03, 2026
@@ -135,4 +145,4 @@ def pauli_string_expectation(wavefunction, pauli_string):
             phi *= xp.asarray([-1j, 1j]).reshape(shape)              # Y = [[0, -i], [i, 0]]
         else:
             raise TypeError("Pauli string must only contain I, X, Y, Z")
-    return float(xp.vdot(psi, phi).real)
+    return _scalar(xp.vdot(psi, phi).real)
