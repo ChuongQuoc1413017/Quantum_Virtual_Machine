@@ -79,7 +79,9 @@ def ising_hamiltonian(h, J, offset=0.0):
     h = np.asarray(h, dtype=float)
     J = np.asarray(J, dtype=float)
     n = len(h)
-    hamiltonian = [(offset, 'I'*n)] if offset != 0 else []
+    # Updated on Wednesday Dec 09, 2026: a constant cost (all h, J and offset zero) gave an empty list, whose
+    # number of qubits could not be read (num_qubits, diagonal and QAOA failed); it is now [(0.0, 'I...I')]
+    hamiltonian = [(offset, 'I'*n)] if offset != 0 or not (np.any(h) or np.any(J)) else []
     for i in range(n):
         if h[i] != 0:
             p = ['I']*n

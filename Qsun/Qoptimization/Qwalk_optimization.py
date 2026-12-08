@@ -19,11 +19,14 @@ from Qsun.Qgates import RX, _amplitude
 from Qsun.Qoptimization.Qqaoa import QAOA
 
 def ctqw_complete(wavefunction, t, feasible=None):
-    """exp(-i t |s_F><s_F|) with |s_F> the uniform superposition of the feasible states (all states if None)"""
+    """exp(-i t |s_F><s_F|) with |s_F> the uniform superposition of the feasible states (all states if None)
+    Updated on Wednesday Dec 09, 2026: a state listed twice in feasible was counted twice in the mean but updated
+    once, so the walk was not unitary (the probabilities no longer summed to 1); the set is now made unique"""
     amplitude = _amplitude(wavefunction)
     if feasible is None:
         amplitude += (np.exp(-1j*t) - 1)*np.mean(amplitude)
     else:
+        feasible = np.unique(np.asarray(feasible, dtype=np.int64))
         amplitude[feasible] += (np.exp(-1j*t) - 1)*np.mean(amplitude[feasible])
 
 def ctqw_hypercube(wavefunction, t):
@@ -55,7 +58,8 @@ class QWOA(QAOA):
         if feasible is not None:
             if graph != 'complete':
                 raise TypeError("a feasible set is only supported with graph='complete'")
-            self.feasible = np.array([int(f, 2) if isinstance(f, str) else int(f) for f in feasible])
+            # Updated on Wednesday Dec 09, 2026: repeated feasible states are kept once (see ctqw_complete)
+            self.feasible = np.unique([int(f, 2) if isinstance(f, str) else int(f) for f in feasible])
             # only feasible solutions count: optimum and worst value are taken over the feasible set
             mask = np.zeros(len(self.cost), dtype=bool)
             mask[self.feasible] = True

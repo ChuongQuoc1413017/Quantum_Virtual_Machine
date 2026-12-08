@@ -173,3 +173,70 @@ def test_hadamard_test_gives_the_overlap():
     assert abs(hadamard_test(Wavefunction(None, a.copy()), Wavefunction(None, b.copy())) - overlap.real) < 1e-12
     assert abs(hadamard_test(Wavefunction(None, a.copy()), Wavefunction(None, b.copy()), imaginary=True)
                - overlap.imag) < 1e-12
+
+"""
+Updated on Wednesday Dec 09, 2026: regression tests of the bugs fixed on Wednesday Dec 09, 2026
+"""
+def test_prepare_features_applies_a_given_map_to_test_data():
+    from Qsun.Qdata.Quantum import prepare_features, encode_dataset
+    rng = np.random.default_rng(0)
+    train = rng.normal(size=(50, 4))*[1, 2, 3, 4] + 5
+    test = rng.normal(size=(10, 4))
+    features, transform = prepare_features(train, 2)
+    mean, std, axes = transform
+    expected = ((test - mean)/std) @ axes
+    assert np.allclose(prepare_features(test, 2, transform)[0], expected)          # the map returned by fit
+    assert np.allclose(prepare_features(test, 2, mean, (std, axes))[0], expected)  # mean, (std, axes)
+    assert np.allclose(prepare_features(train, 2, transform)[0], features)
+    small, transform = prepare_features(train[:, :1], 3)                           # padding: no axes
+    assert np.allclose(prepare_features(test[:, :1], 3, transform)[0],
+                       np.hstack([(test[:, :1] - transform[0])/transform[1], np.zeros((10, 2))]))
+    with pytest.raises(ValueError):
+        prepare_features(test[:, :3], 2, prepare_features(train, 2)[1])            # wrong number of features
+    assert encode_dataset(train, n_qubits=2).shape == (50, 4)
+
+def test_quantum_walk_with_repeated_feasible_states_is_unitary():
+    from Qsun.Qwave import Wavefunction
+    from Qsun.Qoptimization import ctqw_complete, QWOA
+    psi = np.array([0.1, 0.7, 0.2, 0.5 + 0.3j])
+    psi = psi/np.linalg.norm(psi)
+    a, b = Wavefunction(None, psi.copy()), Wavefunction(None, psi.copy())
+    ctqw_complete(a, 0.7, [0, 0, 3])
+    ctqw_complete(b, 0.7, [0, 3])
+    assert np.allclose(a.amplitude, b.amplitude) and abs(np.linalg.norm(a.amplitude) - 1) < 1e-12
+    walk = QWOA(np.array([3.0, 1.0, 2.0, 0.0]), p=1, feasible=['00', '00', '11'], iterations=1, n_restarts=1, seed=0)
+    assert list(walk.feasible) == [0, 3]
+    assert abs(walk.circuit([0.5, 0.7]).probabilities().sum() - 1) < 1e-12
+
+def test_efficient_frontier_keeps_the_penalty():
+    from Qsun.Qfinance.Qportfolio import PortfolioOptimizer, random_market
+    mu, sigma = random_market(3, seed=1)
+    optimizer = PortfolioOptimizer(mu, sigma, 0.5, 1, penalty=7.0)
+    assert optimizer.penalty == 7.0
+    seen = []
+    original = PortfolioOptimizer.solve_exact
+    def spy(self):
+        seen.append(self.penalty)
+        return original(self)
+    PortfolioOptimizer.solve_exact = spy
+    try:
+        optimizer.efficient_frontier([0.1, 0.9])
+    finally:
+        PortfolioOptimizer.solve_exact = original
+    assert seen == [7.0, 7.0]
+
+def test_constant_qubo_gives_a_valid_hamiltonian():
+    from Qsun.Qoptimization import qubo_to_ising, ising_hamiltonian, QAOA
+    from Qsun.Qoptimization.Qhamiltonian import diagonal, hamiltonian_matrix, num_qubits
+    for hamiltonian, constant in [(qubo_to_ising(np.zeros((2, 2))), 0.0), (qubo_to_ising(np.zeros((3, 3)), 1.5), 1.5),
+                                  (ising_hamiltonian(np.zeros(2), np.zeros((2, 2))), 0.0)]:
+        assert num_qubits(hamiltonian) == len(np.atleast_1d(diagonal(hamiltonian))).bit_length() - 1
+        assert np.allclose(diagonal(hamiltonian), constant)
+        assert np.allclose(hamiltonian_matrix(hamiltonian), constant*np.eye(2**num_qubits(hamiltonian)))
+    assert QAOA(qubo_to_ising(np.zeros((2, 2))), iterations=1, n_restarts=1).qubit_num == 2
+
+def test_zz_feature_map_rejects_unknown_entanglement():
+    from Qsun.Qencodes import ZZFeatureMap_encode
+    with pytest.raises(ValueError):
+        ZZFeatureMap_encode([0.1, 0.2, 0.3], entanglement='Linear')
+    assert len(ZZFeatureMap_encode([0.1, 0.2, 0.3]).visual) == 2*(6 + 2*3)

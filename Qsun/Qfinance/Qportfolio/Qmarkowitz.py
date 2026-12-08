@@ -53,6 +53,7 @@ class PortfolioOptimizer:
         self.n = len(self.mu)
         self.risk_factor = risk_factor
         self.budget = budget
+        self.penalty = penalty
         self.Q, self.offset = markowitz_qubo(self.mu, self.sigma, risk_factor, budget, penalty)
         bits = basis_bits(self.n).astype(float)
         self.objective = risk_factor*np.einsum('ki,ij,kj->k', bits, self.sigma, bits) - bits @ self.mu
@@ -123,10 +124,11 @@ class PortfolioOptimizer:
         return out
 
     def efficient_frontier(self, risk_factors, method='exact', **kwargs):
-        """(risk, return) of the optimal portfolio for several risk factors q"""
+        """(risk, return) of the optimal portfolio for several risk factors q
+        Updated on Wednesday Dec 09, 2026: the penalty given to the optimizer was dropped (the default one was used)"""
         points = []
         for q in risk_factors:
-            solver = PortfolioOptimizer(self.mu, self.sigma, q, self.budget)
+            solver = PortfolioOptimizer(self.mu, self.sigma, q, self.budget, self.penalty)
             result = getattr(solver, 'solve_' + method)(**kwargs)
             points.append((q, result['risk'], result['expected_return'], result['selection']))
         return points

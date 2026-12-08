@@ -84,15 +84,32 @@ def encode(x, encoding='angle-linear'):
 
 def prepare_features(X, n_components, mean=None, components=None):
     """standardize X and project it on its first n_components principal axes (zero-pad if fewer features);
-    return (features, (mean, std, axes)) so that the same map can be applied to test data"""
+    return (features, (mean, std, axes)) so that the same map can be applied to test data:
+        prepare_features(X_test, n_components, transform)        transform = the (mean, std, axes) of the training call
+        prepare_features(X_test, n_components, mean, (std, axes))
+    Updated on Wednesday Dec 09, 2026: mean and components were accepted but ignored (test data were standardized
+    and projected with their own statistics instead of the training map)"""
     X = np.asarray(X, dtype=float)
-    mu, sd = X.mean(axis=0), np.maximum(X.std(axis=0), 1e-12)
-    Z = (X - mu)/sd
-    if Z.shape[1] > n_components:
-        axes = np.linalg.svd(Z - Z.mean(axis=0), full_matrices=False)[2][:n_components].T
+    if mean is None:
+        mu, sd = X.mean(axis=0), np.maximum(X.std(axis=0), 1e-12)
+        Z = (X - mu)/sd
+        axes = np.linalg.svd(Z - Z.mean(axis=0), full_matrices=False)[2][:n_components].T \
+            if Z.shape[1] > n_components else None
+    else:
+        if isinstance(mean, tuple) and len(mean) == 3:
+            mu, sd, axes = mean
+        else:
+            if components is None:
+                raise ValueError("give the map (mean, std, axes) returned by prepare_features, or mean and (std, axes)")
+            mu, (sd, axes) = mean, components
+        mu, sd = np.asarray(mu, dtype=float), np.asarray(sd, dtype=float)
+        if mu.shape != (X.shape[1],) or sd.shape != (X.shape[1],) or \
+                (axes is not None and np.shape(axes) != (X.shape[1], n_components)):
+            raise ValueError("the map does not match the number of features or of components")
+        Z = (X - mu)/sd
+    if axes is not None:
         F = Z @ axes
     else:
-        axes = None
         F = np.hstack([Z, np.zeros((len(Z), n_components - Z.shape[1]))])
     return F, (mu, sd, axes)
 

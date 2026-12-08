@@ -253,6 +253,10 @@ def ZFeatureMap_encode(sample, n_layers=2):
     return circuit_initial
 
 def ZZFeatureMap_encode(sample, n_layers=2, entanglement="linear"):
+    # Updated on Wednesday Dec 09, 2026: an unknown entanglement (e.g. 'Linear') silently gave a map without any
+    # entangling gate; it now raises, as entangle() does
+    if entanglement not in ("linear", "circular", "full"):
+        raise ValueError("entanglement must be 'linear', 'circular' or 'full'")
     sample = np.array(sample)
     n_qubit = len(sample)
     circuit_initial = Qubit(n_qubit)
