@@ -23,7 +23,11 @@ def cost_vector(cost):
     """cost given as a diagonal Hamiltonian [(c, 'ZZI'), ...] or as a vector of 2**n energies"""
     if isinstance(cost, list) and len(cost) and isinstance(cost[0], tuple):
         return diagonal(cost)
-    return np.asarray(cost, dtype=float)
+    cost = np.asarray(cost, dtype=float)
+    if cost.ndim != 1:
+        # Updated on Tuesday Dec 08, 2026: a QUBO matrix was silently read as a short cost vector
+        raise ValueError("cost must be a vector of 2**n energies: for a QUBO matrix Q use Qqubo.qubo_diagonal(Q)")
+    return cost
 
 class QAOA:
     def __init__(self, cost, p=1, iterations=100, lr=0.05, n_restarts=3, seed=None):

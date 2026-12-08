@@ -220,6 +220,36 @@ def icon_coin(ax, cx, cy, c, s=1.0):
     ax.add_patch(Circle((cx, cy), 0.16*s, fc='none', ec='white', lw=1))
     ax.text(cx, cy - 0.005*s, '$', ha='center', va='center', fontsize=12*s, color='white', weight='bold')
 
+def icon_subgraph(ax, cx, cy, c, s=1.0):                  # a sampled sub-network (kept nodes filled)
+    pts = np.array([[-0.24, 0.12], [-0.06, 0.2], [0.14, 0.15], [0.25, -0.04], [0.06, -0.06], [-0.16, -0.12],
+                    [0.08, -0.2]])*s + [cx, cy]
+    kept = {1, 2, 4, 3}
+    for i, j in [(0, 1), (1, 2), (2, 3), (1, 4), (2, 4), (4, 3), (0, 5), (5, 4), (4, 6), (3, 6)]:
+        both = i in kept and j in kept
+        ax.plot(*pts[[i, j]].T, color=c, lw=1.6 if both else 0.9, alpha=1 if both else 0.35, zorder=2)
+    for k, p in enumerate(pts):
+        ax.add_patch(Circle(p, 0.04*s, fc=c if k in kept else 'white', ec=c, lw=1.2, alpha=1 if k in kept else 0.5, zorder=3))
+
+def icon_shield(ax, cx, cy, c, s=1.0):                    # error correction
+    xs = np.array([-0.17, 0.17, 0.17, 0.0, -0.17])*s + cx
+    ys = np.array([0.18, 0.18, -0.02, -0.2, -0.02])*s + cy
+    ax.add_patch(Polygon(np.c_[xs, ys], closed=True, fc='white', ec=c, lw=1.8))
+    ax.plot([cx - 0.08*s, cx - 0.015*s, cx + 0.09*s], [cy - 0.0*s, cy - 0.07*s, cy + 0.08*s], color=c, lw=2, solid_capstyle='round')
+
+def icon_route(ax, cx, cy, c, s=1.0):                     # repeater chain: nodes linked by entangled pairs
+    xs = np.array([-0.25, -0.08, 0.08, 0.25])*s + cx
+    for k in range(3):
+        ax.add_patch(Arc(((xs[k] + xs[k + 1])/2, cy), (xs[k + 1] - xs[k]), 0.2*s, theta1=0, theta2=180, color=c, lw=1.4))
+    ax.plot([xs[0], xs[-1]], [cy - 0.12*s, cy - 0.12*s], color=c, lw=1.2, ls='--')
+    for k, x in enumerate(xs):
+        ax.add_patch(Circle((x, cy), 0.04*s, fc=c if k in (0, 3) else 'white', ec=c, lw=1.4, zorder=3))
+
+def icon_spec(ax, cx, cy, c, s=1.0):                      # specification document
+    ax.add_patch(FancyBboxPatch((cx - 0.14*s, cy - 0.19*s), 0.28*s, 0.38*s, boxstyle='round,pad=0,rounding_size=0.03', fc='white', ec=c, lw=1.6))
+    for k in range(4):
+        yy = cy + (0.11 - 0.07*k)*s
+        ax.plot([cx - 0.09*s, cx + (0.09 - 0.03*(k % 2))*s], [yy, yy], color=c, lw=1.3)
+
 
 # ---------------------------------------------------------------- layout helpers
 def rbox(ax, x, y, w, h, fc, ec, lw=1.6):
@@ -419,7 +449,36 @@ def comparison():
     plt.close(fig)
 
 
+def network():
+    flow('network_workflow.png', 'Workflow: quantum networks with Qsun.Qnetwork',
+         [('1. Network', icon_graph, 'nodes = memories,\nlinks = pair sources'),
+          ('2. Links', icon_entangled, 'heralded Werner pairs\nF, p = 10^(-αL/10)'),
+          ('3. Protocols', icon_cycle, 'swap, purify,\nteleport, decohere'),
+          ('4. Routing', icon_route, 'best path, repeater\nchain, cutoffs'),
+          ('5. QEC', icon_shield, 'codes, decoder,\nerasures, distributed'),
+          ('6. Sampling', icon_subgraph, 'small sub-network that\nkeeps what matters')],
+         captions=['Qgraph', 'Qstates', 'Qprotocols', 'Qrouting', 'Qqec', 'Qsampling, Qmetrics'],
+         rows_title='Questions each step answers:',
+         rows=[('Communication', ['', 'F, rate', 'F after k swaps', 'end-to-end F, time', '', '']),
+               ('Error correction', ['', 'Pauli + loss', 'teleportation channel', 'path channel', 'logical error rate', '']),
+               ('Sampling', ['', '', '', 'route fidelities', 'QEC on the sample', 'what is preserved?'])])
+
+def verification():
+    flow('verification_workflow.png', 'Workflow: quantum verification with Qsun.Qverify',
+         [('1. Specification', icon_spec, 'target state, unitary,\nchannel, algorithm law'),
+          ('2. Device', icon_circuit, 'Qsun circuit,\nnoisy device (Qnoise)'),
+          ('3. Access', icon_meter, 'full state (exact) or\nfinite shots (statistical)'),
+          ('4. Estimate', icon_bell, 'fidelity, distance,\nconfidence interval'),
+          ('5. Decide', icon_balance, 'accept / reject\nwith confidence 1 − δ'),
+          ('6. Report', icon_check, 'VerificationResult,\ncross-check')],
+         rows_title='Which tools each level uses:',
+         rows=[('States', ['target |ψ⟩', 'Qsun gates', 'state / Pauli shots', 'fidelity, DFE, shadows', 'fidelity_test', 'report']),
+               ('Circuits', ['reference', 'compiled', 'unitary / inputs', 'unitary_distance', 'circuit_equivalence', 'cross_check']),
+               ('Channels', ['ideal U', 'NoiseModel', 'Choi matrix', 'process fidelity', 'diamond distance', '']),
+               ('Algorithms', ['law (theory)', 'Qalgorithms', 'probabilities, shots', 'success probability', 'interval ∋ theory?', ''])])
+
+
 if __name__ == '__main__':
-    for make in [tutorial, vqe, algorithms, optimization, ml, analysis, finance, comparison]:
+    for make in [tutorial, vqe, algorithms, optimization, ml, analysis, finance, comparison, network, verification]:
         make()
         print('written:', make.__name__)

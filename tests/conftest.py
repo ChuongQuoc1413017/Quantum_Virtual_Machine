@@ -39,3 +39,11 @@ def backend(request):
 @pytest.fixture(autouse=True)
 def _seed():
     np.random.seed(1234)
+
+@pytest.fixture(autouse=True)
+def _default_backend():
+    """tests that do not ask for the backend fixture run on QSUN_TEST_BACKEND (default 'numpy')
+    Updated on Tuesday Dec 08, 2026:   QSUN_TEST_BACKEND=numba python -m pytest tests"""
+    Qbackend.set_backend(os.environ.get('QSUN_TEST_BACKEND', 'numpy'))
+    yield
+    Qbackend.set_backend('numpy')

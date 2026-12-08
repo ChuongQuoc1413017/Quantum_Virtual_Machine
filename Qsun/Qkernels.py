@@ -35,7 +35,7 @@ def swap_test(wavefunction_1, wavefunction_2):
         CSWAP(test, 0, i+1, i+qubit_num_1+1)
     H(test, 0)
     result = measure_one(test, 0)
-    return np.sqrt(2*result[0]-1)  
+    return np.sqrt(max(2*result[0]-1, 0.0))          # max: rounding can give 2 P(0) - 1 = -1e-16 for orthogonal states
 
 
 """ 

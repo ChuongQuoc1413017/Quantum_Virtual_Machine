@@ -111,3 +111,9 @@ class Wavefunction(object):
         """matplotlib drawing of the circuit (needs matplotlib), return the figure"""
         from Qsun.Qvisual import draw_circuit
         return draw_circuit(self.visual, self.qubit_num, compact, measure, scale, title)
+
+    def to_qasm(self, version=2, measure=False):
+        """OpenQASM 2 or 3 text of the circuit (Qsun.Qqasm.to_qasm)
+        Updated on Tuesday Dec 08, 2026"""
+        from Qsun.Qqasm import to_qasm
+        return to_qasm(self, version, measure)
