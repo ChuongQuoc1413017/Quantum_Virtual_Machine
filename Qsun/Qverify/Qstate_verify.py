@@ -23,27 +23,41 @@ import numpy as np
 from Qsun.Qverify.Qresult import VerificationResult
 
 def as_density(state):
-    """density matrix of a Qsun Wavefunction, a state vector, a density matrix or a Qnoise DensityMatrix"""
+    """density matrix of a Qsun Wavefunction, a state vector, a density matrix or a Qnoise DensityMatrix
+    Updated on Wednesday Dec 09, 2026: a matrix must be Hermitian with trace 1 (2|0><0| or a triangular matrix were
+    accepted as states and gave fidelity 1)"""
     if hasattr(state, 'rho'):
-        return np.asarray(state.rho, dtype=complex)
+        state = state.rho
     if hasattr(state, 'amplitude'):
         state = state.amplitude
     if hasattr(state, 'get'):                      # CuPy array
         state = state.get()
     a = np.asarray(state, dtype=complex)
     if a.ndim == 1:
-        a = a/np.linalg.norm(a)
+        norm = np.linalg.norm(a)
+        if norm == 0:
+            raise ValueError("the zero vector is not a state")
+        a = a/norm
         return np.outer(a, a.conj())
+    if a.ndim != 2 or a.shape[0] != a.shape[1]:
+        raise ValueError("a state is a vector or a square density matrix")
+    if np.abs(a - a.conj().T).max() > 1e-8 or abs(np.trace(a) - 1) > 1e-8:
+        raise ValueError("a density matrix must be Hermitian with trace 1")
     return a
 
 def as_vector(state):
-    """state vector (None if the state is mixed)"""
+    """state vector, normalized (None if the state is mixed)"""
     if hasattr(state, 'amplitude'):
-        return np.asarray(state.amplitude, dtype=complex)
+        state = state.amplitude
+    if hasattr(state, 'get'):
+        state = state.get()
     a = np.asarray(state.rho if hasattr(state, 'rho') else state, dtype=complex)
     if a.ndim == 1:
-        return a/np.linalg.norm(a)
-    w, V = np.linalg.eigh(a)
+        norm = np.linalg.norm(a)
+        if norm == 0:
+            raise ValueError("the zero vector is not a state")
+        return a/norm
+    w, V = np.linalg.eigh(as_density(a))
     if w[-1] > 1 - 1e-10:
         return V[:, -1]
     return None
@@ -92,12 +106,14 @@ def reduced_state(state, qubits):
 
 def verify_state(state, target, tolerance=1e-8):
     """exact test: accept if F(state, target) >= 1 - tolerance"""
+    _check_tolerance(tolerance)
     F = fidelity(state, target)
     return VerificationResult(F >= 1 - tolerance, 'exact_fidelity', F, threshold=1 - tolerance,
                               trace_distance=trace_distance(state, target))
 
 def verify_reduced(state, target, qubits, tolerance=1e-8):
     """exact test on the subsystem `qubits`; target is the expected reduced state (vector or density matrix)"""
+    _check_tolerance(tolerance)
     F = fidelity(reduced_state(state, qubits), target)
     return VerificationResult(F >= 1 - tolerance, 'exact_reduced_fidelity', F, threshold=1 - tolerance, qubits=list(qubits))
 
@@ -120,6 +136,7 @@ _PAULI = {'I': np.eye(2, dtype=complex), 'X': np.array([[0, 1], [1, 0]], dtype=c
 
 def verify_stabilizers(state, stabilizers, tolerance=1e-8):
     """exact test: <S> = +1 (within tolerance) for every Pauli string S (a sign '-' in front is allowed)"""
+    _check_tolerance(tolerance)
     values = []
     for s in stabilizers:
         sign = -1 if s.startswith('-') else 1
@@ -128,14 +145,22 @@ def verify_stabilizers(state, stabilizers, tolerance=1e-8):
     return VerificationResult(np.all(values >= 1 - tolerance), 'exact_stabilizers', values.min(),
                               threshold=1 - tolerance, values=values, stabilizers=list(stabilizers))
 
+def _check_tolerance(tolerance):
+    if not 0 <= tolerance <= 1:
+        raise ValueError("the tolerance must be in [0, 1]")
+
 def ghz_witness(state):
-    """<W> with W = I/2 - |GHZ><GHZ|: negative => genuinely multipartite entangled (fidelity with GHZ > 1/2)"""
+    """<W> with W = I/2 - |GHZ><GHZ|: negative => genuinely multipartite entangled (fidelity with GHZ > 1/2)
+    Updated on Wednesday Dec 09, 2026: a state with F = 1/2 exactly (|000>, separable mixtures) gave -1e-16 from
+    rounding and was certified as entangled; the value must now be below -1e-9, and n >= 2"""
     rho = as_density(state)
     n = len(rho).bit_length() - 1
+    if n < 2:
+        raise ValueError("the GHZ witness needs at least 2 qubits")
     ghz = np.zeros(2**n, dtype=complex)
     ghz[0] = ghz[-1] = 2**-0.5
     value = 0.5 - float(np.real(np.vdot(ghz, rho @ ghz)))
-    return VerificationResult(value < 0, 'ghz_witness', value, threshold=0.0)
+    return VerificationResult(value < -1e-9, 'ghz_witness', value, threshold=0.0)
 
 def local_marginals(state, k):
     """{qubits: reduced density matrix} for every set of k qubits"""

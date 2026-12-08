@@ -181,3 +181,69 @@ def test_edge_cases_fixed_on_dec_08():
                 lambda: circuit_equivalence(np.eye(2), np.eye(4)), lambda: diamond_distance(np.eye(2), np.eye(4))):
         with pytest.raises(ValueError):
             bad()
+
+"""
+regressions of the bug report of Dec 08, 2026 (fixed on Dec 09, 2026)
+"""
+def test_equivalence_rejects_non_unitary():                               # V2
+    for bad in (2*np.eye(2), np.array([[1, 0], [1, 1]])):
+        assert not circuit_equivalence(np.eye(2), bad, 1, 'basis')
+        assert not circuit_equivalence(np.eye(2), bad, 1, 'random', seed=0)
+
+def test_ghz_witness_separable_states():                                   # V3
+    zero, one = np.zeros(8), np.zeros(8)
+    zero[0], one[7] = 1, 1
+    assert not ghz_witness(zero)
+    assert not ghz_witness((np.outer(zero, zero) + np.outer(one, one))/2)
+    with pytest.raises(ValueError):
+        ghz_witness(np.array([1, 0]))
+
+def test_grover_repeated_marked_items():                                   # V4
+    assert verify_grover(3, [1, 1], seed=0)
+
+def test_cross_check_prepared_initial_state():                            # V5
+    pytest.importorskip('qiskit')
+    c = Qubit(2)
+    c.amplitude = np.array([0, 1, 0, 0], dtype=complex)
+    G.H(c, 0)
+    assert cross_check(c)['agree']
+
+def test_stabilizer_test_needs_all_generators():                          # V6
+    zero, one = np.zeros(8), np.zeros(8)
+    zero[0], one[7] = 1, 1
+    for generators in (['ZZI', 'IZZ'], ['ZZI', 'ZZI', 'IZZ']):
+        with pytest.raises(ValueError):
+            stabilizer_test(zero, generators, seed=0)
+    with pytest.raises(ValueError):
+        stabilizer_test(GHZ, STABILIZERS, n_tests=0)
+    assert stabilizer_test_samples(1.0, 0.05, 1) == 1                    # nu epsilon = 1: log(0) before
+
+def test_measure_pauli_checks_the_string():                               # V7
+    for pauli in ('XX', 'xII'):
+        with pytest.raises(ValueError):
+            measure_pauli(Qubit(3), pauli, 10, 0)
+
+def test_invalid_states_and_inputs():                                     # V8 and minor checks
+    for bad in (2*np.diag([1, 0]), np.array([[1, 1], [0, 0]])):
+        with pytest.raises(ValueError):
+            verify_state(bad, np.array([1, 0]))
+    w = Qubit(2)
+    w.amplitude = np.array([4, 0, 0, 0], dtype=complex)                  # not normalized
+    assert fidelity(w, w) == pytest.approx(1)
+    with pytest.raises(ValueError):
+        verify_state(np.array([1, 0]), np.array([0, 1]), tolerance=2)
+    with pytest.raises(ValueError):
+        direct_fidelity_estimation(GHZ, GHZ, epsilon=0.05, delta=0.6)
+    with pytest.raises(ValueError):
+        distribution_test(['0'], [5], [1.0])
+    assert hoare_triple([1, 0, 0, 0], lambda w: (G.H(w, 0), G.CNOT(w, 0, 1)), np.array([1, 0, 0, 1])/np.sqrt(2))
+
+def test_shadow_interval_coverage():                                       # V1
+    rng = np.random.default_rng(3)
+    t, o = random_state(2, rng), random_state(2, rng)
+    o = o - np.vdot(t, o)*t
+    o /= np.linalg.norm(o)
+    rho = 0.6*np.outer(t, t.conj()) + 0.4*np.outer(o, o.conj())
+    F = fidelity(rho, t)
+    covered = [fidelity_test(rho, t, F, 'shadow', n_snapshots=1500, seed=r).interval for r in range(150)]
+    assert np.mean([lo <= F <= hi for lo, hi in covered]) > 0.9

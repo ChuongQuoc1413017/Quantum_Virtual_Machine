@@ -28,6 +28,7 @@ References: A. W. Cross, L. S. Bishop, J. A. Smolin, J. M. Gambetta, arXiv:1707.
             A. W. Cross et al., ACM Trans. Quantum Comput. 3, 12 (2022) (OpenQASM 3)
 """
 import ast
+import keyword
 import math
 import operator
 import os
@@ -168,8 +169,12 @@ _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, as
 
 def evaluate(expression, variables=None):
     """value of a parameter expression such as '-3*pi/4' or 'theta/2 + sin(0.1)' (safe: no Python eval)"""
-    variables = {} if variables is None else variables
-    text = expression.replace('^', '**').replace('π', 'pi').replace('τ', 'tau').replace('ℇ', 'euler')
+    # Updated on Wednesday Dec 09, 2026: QASM names that are Python keywords ('lambda' in qelib1.inc's cu1(lambda),
+    # 'in', 'is', ...) gave a SyntaxError, and True / False were read as 1 / 0: they get a trailing '_' before parsing
+    safe = lambda name: name + '_' if keyword.iskeyword(name) else name
+    variables = {} if variables is None else {safe(k): v for k, v in variables.items()}
+    text = re.sub(r'[^\W\d]\w*', lambda m: safe(m.group()), expression)
+    text = text.replace('^', '**').replace('π', 'pi').replace('τ', 'tau').replace('ℇ', 'euler')
     def walk(node):
         if isinstance(node, ast.Expression):
             return walk(node.body)
@@ -180,7 +185,8 @@ def evaluate(expression, variables=None):
                 return variables[node.id]
             if node.id in _CONSTANTS:
                 return _CONSTANTS[node.id]
-            raise ValueError(f"unknown parameter '{node.id}'")
+            name = node.id[:-1] if node.id.endswith('_') and keyword.iskeyword(node.id[:-1]) else node.id
+            raise ValueError(f"unknown parameter '{name}'")
         if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
             return _OPS[type(node.op)](walk(node.left), walk(node.right))
         if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
@@ -211,6 +217,15 @@ _BUILTINS = {'id', 'i', 'x', 'y', 'z', 'h', 's', 'sdg', 't', 'tdg', 'sx', 'sxdg'
              'u2', 'u3', 'u', 'U', 'cx', 'CX', 'cnot', 'cy', 'cz', 'ch', 'cp', 'cu1', 'cphase', 'crx', 'cry', 'crz',
              'cu3', 'cu', 'swap', 'cswap', 'ccx', 'toffoli', 'rxx', 'ryy', 'rzz', 'iswap', 'qsun_iswap',
              'qsun_siswap', 'gphase', 'csx', 'cs', 'csdg', 'ccz', 'c3x', 'c4x', 'c3sqrtx'}
+
+# (number of parameters, number of qubits) of every built-in gate (Updated on Wednesday Dec 09, 2026)
+_ARITY = {**{g: (0, 1) for g in ('id', 'i', 'x', 'y', 'z', 'h', 's', 'sdg', 't', 'tdg', 'sx', 'sxdg')},
+          **{g: (1, 1) for g in ('rx', 'ry', 'rz', 'p', 'u1', 'phase')}, 'u2': (2, 1), 'u3': (3, 1), 'u': (3, 1),
+          'U': (3, 1), **{g: (0, 2) for g in ('cx', 'CX', 'cnot', 'cy', 'cz', 'ch', 'swap', 'iswap', 'qsun_iswap',
+                                              'qsun_siswap', 'csx', 'cs', 'csdg')},
+          **{g: (1, 2) for g in ('cp', 'cu1', 'cphase', 'crx', 'cry', 'crz', 'rxx', 'ryy', 'rzz')}, 'cu3': (3, 2),
+          'cu': (4, 2), **{g: (0, 3) for g in ('cswap', 'ccx', 'toffoli', 'ccz')}, 'c3x': (0, 4), 'c3sqrtx': (0, 4),
+          'c4x': (0, 5), 'gphase': (1, 0)}
 
 # relative-phase Toffoli gates of Qiskit's qelib1.inc (expanded like user definitions; a user definition wins)
 _LIBRARY = '''
@@ -279,6 +294,11 @@ def qasm_operations(source):
             return
         if name not in _BUILTINS:
             raise ValueError(f"unknown gate '{name}'")
+        if name in _ARITY and _ARITY[name] != (len(params), len(qubits)):    # Updated on Wednesday Dec 09, 2026
+            raise ValueError(f"gate '{name}' takes {_ARITY[name][0]} parameter(s) and {_ARITY[name][1]} qubit(s), "
+                             f"got {len(params)} and {len(qubits)}")
+        if len(set(qubits)) != len(qubits):
+            raise ValueError(f"gate '{name}' is applied to the same qubit twice")
         ops.append(('gate', name, list(qubits), list(params)))
 
     for statement in (s.strip() for s in text.split(';')):
@@ -291,6 +311,8 @@ def qasm_operations(source):
         m3 = re.fullmatch(r'qubit\s*(\[\s*(\d+)\s*\])?\s+([A-Za-z_]\w*)', statement)
         if m or m3:
             name, size = (m.group(1), int(m.group(2))) if m else (m3.group(3), int(m3.group(2) or 1))
+            if name in qregs:
+                raise ValueError(f"the quantum register '{name}' is declared twice")
             qregs[name] = (n, size)
             n += size
             continue
@@ -298,6 +320,8 @@ def qasm_operations(source):
         m3 = re.fullmatch(r'bit\s*(\[\s*(\d+)\s*\])?\s+([A-Za-z_]\w*)', statement)
         if m or m3:
             name, size = (m.group(1), int(m.group(2))) if m else (m3.group(3), int(m3.group(2) or 1))
+            if name in cregs:
+                raise ValueError(f"the classical register '{name}' is declared twice")
             cregs[name] = size
             continue
         if head in ('if', 'while', 'for', 'def', 'defcal', 'cal', 'input', 'output', 'const', 'let', 'box', 'delay'):

@@ -113,22 +113,23 @@ class RepeaterChain:
         """end-to-end fidelity if no time is spent waiting in memories"""
         return float(werner_fidelity(np.prod(self.w)*np.prod(self.g)))
 
-    def expected_time(self, max_slots=10**6):
+    def expected_time(self, max_slots=10**8):
         """expected time until every link holds a pair (links retry independently, no cutoff)
-        E[max_i tau_i K_i] with K_i geometric; computed on the common grid of slot durations"""
+        E[max_i tau_i K_i] with K_i geometric; computed on the common grid of slot durations, summed until the terms
+        vanish (Monte Carlo when the attempt times differ or the sum needs more than max_slots slots)
+        Updated on Wednesday Dec 09, 2026: the sum stopped silently after 10^6 slots (600 km, 2 links: 2634 s
+        instead of 5625 s)"""
         if np.allclose(self.tau, self.tau[0]):
             # E[max K] = sum_{k >= 0} (1 - prod_i (1 - (1 - p_i)^k))
             q = 1 - self.p
-            k = np.arange(0, max_slots)
-            total, step = 0.0, 4096
+            total, step = 0.0, min(max(4096, int(1/self.p.min())), 2**20)
             for start in range(0, max_slots, step):
-                kk = k[start:start + step]
+                kk = np.arange(start, start + step)
                 terms = 1 - np.prod(1 - q[:, None]**kk[None, :], axis=0)
                 total += terms.sum()
                 if terms[-1] < 1e-14:
-                    break
-            return float(self.tau[0]*total)
-        return float(np.mean(self.simulate(20000, seed=0)['time']))
+                    return float(self.tau[0]*total)
+        return float(np.mean(self.simulate(20000, seed=0)['time']))        # unequal tau, or not converged
 
     def simulate(self, n_runs=10000, cutoff=None, seed=None):
         """Monte Carlo of the chain (time in s, fidelity of the end-to-end pair)

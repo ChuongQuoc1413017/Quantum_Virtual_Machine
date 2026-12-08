@@ -215,7 +215,7 @@ class QuantumNetwork:
             done.add(u)
             if u == target:
                 break
-            for v in self._adj[u]:
+            for v in sorted(self._adj[u], key=str):           # fixed order: ties give the same route in every run
                 cost = self.edge_cost(u, v, metric)
                 if metric == 'fidelity' and v != target:
                     g = self.nodes[v]['gate_fidelity']
@@ -267,7 +267,8 @@ class QuantumNetwork:
                                   nodes u, v only goes through removed nodes; it carries the product of the Werner
                                   parameters (and gate fidelities of the removed nodes), the sum of the lengths and
                                   the product of the success probabilities. The best-route fidelity between any two
-                                  kept nodes is then the same as in the original network."""
+                                  kept nodes is then the same as in the original network (a direct physical link is
+                                  replaced by the effective one when the hidden route is better)."""
         nodes = [v for v in self.nodes if v in set(nodes)]
         keep = set(nodes)
         net = QuantumNetwork(self.name + ' (sampled)')
@@ -285,8 +286,8 @@ class QuantumNetwork:
             raise ValueError("mode must be 'induced' or 'contracted'")
         for i, u in enumerate(nodes):
             for v in nodes[i + 1:]:
-                if net.has_edge(u, v):
-                    continue
+                # Updated on Wednesday Dec 09, 2026: a direct link u - v no longer hides a better route through
+                # removed nodes (the best-route fidelity was then lower than in the original network)
                 path = self.shortest_path(u, v, 'fidelity')
                 if path is None or len(path) < 3 or any(x in keep for x in path[1:-1]):
                     continue                                  # the best route is not hidden in removed nodes

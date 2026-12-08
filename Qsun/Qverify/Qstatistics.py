@@ -73,6 +73,13 @@ def measure_pauli(state, pauli, shots, rng=None):
     """shots of the observable P (Pauli string, qubit 0 first): array of +1 / -1 outcomes"""
     rng = np.random.default_rng(rng)
     n = len(pauli)
+    # Updated on Wednesday Dec 09, 2026: lower-case letters were measured as Z, and a string shorter than the
+    # state put the parity mask on the wrong qubits
+    if set(pauli) - set('IXYZ'):
+        raise ValueError(f"a Pauli string uses only I, X, Y, Z: {pauli}")
+    size = len(as_vector(state)) if _is_pure(state) else len(as_density(state))
+    if size != 2**n:
+        raise ValueError(f"Pauli string of length {n} for a {size.bit_length() - 1}-qubit state")
     support = [q for q, c in enumerate(pauli) if c != 'I']
     if not support:
         return np.ones(shots, dtype=int)
@@ -166,6 +173,8 @@ def direct_fidelity_estimation(state, target, epsilon=0.05, delta=0.05, n_paulis
                      Pauli has <W>_target = +-1 and a fixed number of shots
     n_paulis       : number of sampled Pauli operators l (default ceil(1/(epsilon^2 delta)))
     shots          : shots per Pauli (default from the paper: ceil(2 ln(2/delta)/(d chi^2 l epsilon^2)))"""
+    if not epsilon > 0 or not 0 < delta < 0.5:
+        raise ValueError("epsilon must be > 0 and delta in (0, 0.5) (the confidence is 1 - 2 delta)")
     rng = np.random.default_rng(seed)
     l = int(math.ceil(1/(epsilon**2*delta))) if n_paulis is None else int(n_paulis)
     if stabilizers is not None:
@@ -198,10 +207,27 @@ def direct_fidelity_estimation(state, target, epsilon=0.05, delta=0.05, n_paulis
 """
 stabilizer testing
 """
+def _symplectic_rank(paulis):
+    """rank over GF(2) of the Pauli strings as rows (x bits | z bits)"""
+    M = np.array([[c in 'XY' for c in p.lstrip('+-')] + [c in 'ZY' for c in p.lstrip('+-')] for p in paulis], dtype=np.uint8)
+    rank = 0
+    for col in range(M.shape[1]):
+        pivot = next((r for r in range(rank, len(M)) if M[r, col]), None)
+        if pivot is None:
+            continue
+        M[[rank, pivot]] = M[[pivot, rank]]
+        for r in range(len(M)):
+            if r != rank and M[r, col]:
+                M[r] ^= M[rank]
+        rank += 1
+    return rank
+
 def stabilizer_test_samples(epsilon, delta, n_qubits):
     """number of passed tests that certifies F >= 1 - epsilon with confidence 1 - delta"""
     _check_eps_delta(epsilon, delta)
     nu = 2**(n_qubits - 1)/(2**n_qubits - 1)
+    if nu*epsilon >= 1:
+        return 1                                     # one passed test already rules out F < 1 - epsilon
     return int(math.ceil(math.log(delta)/math.log(1 - nu*epsilon)))
 
 def stabilizer_test(state, stabilizers, epsilon=0.05, delta=0.05, n_tests=None, seed=None):
@@ -212,7 +238,13 @@ def stabilizer_test(state, stabilizers, epsilon=0.05, delta=0.05, n_tests=None, 
     rng = np.random.default_rng(seed)
     n = len(stabilizers[0].lstrip('+-'))
     k = len(stabilizers)
+    # Updated on Wednesday Dec 09, 2026: the bound needs n independent generators; with fewer, other states pass
+    # every test (|000> passed the test for |111> with ZZI, IZZ only)
+    if k != n or _symplectic_rank(stabilizers) != n:
+        raise ValueError(f"the test needs n = {n} independent generators of the stabilizer group")
     N = stabilizer_test_samples(epsilon, delta, n) if n_tests is None else int(n_tests)
+    if N < 1:
+        raise ValueError("the stabilizer test needs at least one test")
     nu = 2**(n - 1)/(2**n - 1)
     passed = 0
     for _ in range(N):
@@ -303,6 +335,10 @@ def fidelity_test(state, target, threshold=0.9, method='dfe', epsilon=0.05, delt
         shadow = classical_shadow(state, N, seed)
         groups = max(1, int(math.ceil(2*math.log(2/delta))))
         F = shadow_fidelity(shadow, target, groups)
+        if bound != 'rigorous':
+            # Updated on Wednesday Dec 09, 2026: the normal interval z s / sqrt(N) is for the mean; centred on the
+            # median of means it covered only about 91% instead of 95%
+            F = float(shadow_snapshot_values(shadow, target).mean())
         if bound == 'rigorous':
             # Huang, Kueng, Preskill: K = 2 ln(2/delta) groups of 34 ||O||^2_shadow / eps^2 snapshots, with the
             # Pauli-measurement bound ||O||^2_shadow <= 4^n for an n-qubit observable of norm 1
@@ -325,6 +361,10 @@ def distribution_test(outcomes, counts, expected, delta=0.05):
     expected: the ideal probability vector over all 2^n outcomes
     reject H0 if ||p_hat - p||_1 > eps with eps = sqrt(2 (ln(2^k - 2) + ln(1/delta))/N) (k outcomes)"""
     expected = np.asarray(expected, dtype=float)
+    if len(expected) < 2 or np.any(expected < -1e-12) or abs(expected.sum() - 1) > 1e-8:
+        raise ValueError("expected must be a probability vector over at least 2 outcomes")
+    if np.any(np.asarray(counts) < 0):
+        raise ValueError("counts cannot be negative")
     observed = np.zeros(len(expected))
     for o, c in zip(outcomes, counts):
         observed[int(o, 2) if isinstance(o, str) else int(o)] += c

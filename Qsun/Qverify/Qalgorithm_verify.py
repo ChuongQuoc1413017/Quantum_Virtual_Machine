@@ -36,7 +36,7 @@ def verify_grover(qubit_num, marked, iterations=None, shots=2000, confidence=0.9
     `shots` simulated measurements must contain it in its Wilson interval"""
     from Qsun.Qalgorithms import grover, optimal_iterations
     from Qsun.Qalgorithms.Qgrover import _to_index
-    marked = list(marked)
+    marked = list(_to_index(marked, qubit_num))            # repeated items count once, as in grover() (Dec 09, 2026)
     k = optimal_iterations(qubit_num, len(marked)) if iterations is None else iterations
     theta = np.arcsin(np.sqrt(len(marked)/2**qubit_num))
     theory = float(np.sin((2*k + 1)*theta)**2)

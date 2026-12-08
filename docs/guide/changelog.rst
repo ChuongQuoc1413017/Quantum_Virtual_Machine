@@ -34,6 +34,32 @@ Changelog
   - New sub-package ``Qsun.Qanalysis``: entanglement, coherence and magic measures, circuit resource counting (T-count, depth), classical-simulation cost, query complexity, complexity profiles, scaling fits, expressibility and barren-plateau analysis.
   - New circuit drawings (``Qsun/Qvisual.py``): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (``draw()``). Gates record their angles, and ``S`` and ``T`` now appear as a single gate.
   - New example notebooks in ``examples/``: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning, algorithm analysis, quantum finance, and a comparison with Qsun 1.0, Qiskit, PennyLane, Cirq and Qulacs.
+  - Dec 09, 2026, fixes in ``Qnetwork``, ``Qqasm`` and ``Qverify``:
+
+    - ``subnetwork(mode='contracted')`` keeps a hidden route that is better than a direct link, so best-route fidelities equal the original network's.
+    - ``RepeaterChain.expected_time`` sums until convergence. It stopped after 10⁶ slots, so 600 km with 2 links gave 2634 s instead of 5625 s.
+    - ``random_walk`` no longer crashes when it takes every node, and it jumps to a new start only when it is stuck.
+    - ``snowball`` and ``functional_sampling`` return exactly ``n_nodes`` nodes. ``functional_sampling`` removes repeated start nodes and rejects a start longer than the budget. Every sampler accepts ``n_nodes = 0``, also on an empty network.
+    - ``route_objective`` recomputes the original fidelities when the network changes.
+    - ``random_edge`` picks either end of the last link.
+    - The normalized Laplacian gives eigenvalue 0 to isolated nodes.
+    - ``shortest_path`` breaks ties the same way in every run, whatever the hash seed.
+    - OpenQASM:
+
+      - Parameters named ``lambda`` (or any Python keyword) are read correctly.
+      - Built-in gates check their number of parameters and qubits.
+      - A register declared twice is an error.
+
+    - The classical-shadow test with ``bound='empirical'`` centres its interval on the mean. Coverage was 91% instead of 95%.
+    - ``circuit_equivalence`` rejects non-unitary implementations.
+    - ``ghz_witness`` no longer certifies separable states with fidelity exactly 1/2.
+    - ``verify_grover`` counts repeated marked items once.
+    - ``cross_check`` replays the gate log from \|0...0⟩.
+    - ``stabilizer_test`` requires n independent generators.
+    - ``measure_pauli`` checks the Pauli string.
+    - Density matrices must be Hermitian with trace 1.
+    - Tolerances, ε and δ are checked.
+
   - Dec 08, 2026:
 
     - New sub-package ``Qsun.Qnetwork``:

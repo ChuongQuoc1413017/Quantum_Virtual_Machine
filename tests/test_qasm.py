@@ -165,3 +165,13 @@ def test_lazy_import_for_large_programs():
     assert 'cx q[58], q[59];' in c.to_qasm()
     with pytest.raises(ValueError):
         from_qasm('OPENQASM 2.0; qreg q[1]; creg c[1]; measure q[0] -> c[0]; x q[0];', lazy=True)
+
+def test_keyword_parameter_names_and_checks():                            # A1 and minor checks (Dec 09, 2026)
+    c = from_qasm('OPENQASM 2.0;\ninclude "qelib1.inc";\ngate g(lambda) a { u1(lambda/2) a; }\nqreg q[1]; g(1.0) q[0];')
+    assert c.visual[0][1] == 'P' and c.visual[0][2] == pytest.approx(0.5)
+    for program in ('OPENQASM 2.0; qreg q[2]; rx(1) q[0], q[1];', 'OPENQASM 2.0; qreg q[2]; rx q[0];',
+                    'OPENQASM 2.0; qreg q[2]; qreg q[1];', 'OPENQASM 2.0; qreg q[2]; cx q[0], q[0];'):
+        with pytest.raises(ValueError):
+            from_qasm(program)
+    with pytest.raises(ValueError):
+        evaluate('True')

@@ -121,7 +121,7 @@ def circuit_equivalence(reference, implementation, qubit_num=None, method='unita
             raise ValueError("the two circuits act on different numbers of qubits")
         distance = unitary_distance(U, V)
         return VerificationResult(distance <= tolerance*np.sqrt(len(U)), 'unitary_equivalence', distance,
-                                  threshold=tolerance, process_fidelity=process_fidelity(U, V),
+                                  threshold=tolerance*np.sqrt(len(U)), process_fidelity=process_fidelity(U, V),
                                   average_gate_fidelity=average_gate_fidelity(U, V))
     rng = np.random.default_rng(seed)
     if method == 'basis':
@@ -130,9 +130,13 @@ def circuit_equivalence(reference, implementation, qubit_num=None, method='unita
         inputs = [random_state(qubit_num, rng) for _ in range(n_tests)]
     else:
         raise ValueError("method must be 'unitary', 'basis' or 'random'")
-    fidelities = np.array([abs(np.vdot(_run(reference, qubit_num, psi), _run(implementation, qubit_num, psi)))**2 for psi in inputs])
+    outputs = [(_run(reference, qubit_num, psi), _run(implementation, qubit_num, psi)) for psi in inputs]
+    fidelities = np.array([abs(np.vdot(a, b))**2 for a, b in outputs])
+    # Updated on Wednesday Dec 09, 2026: a non-unitary implementation (2I, [[1, 0], [1, 1]]) also reaches
+    # |<a|b>|^2 >= 1, so the outputs must also keep their norm
+    norm_error = max(abs(np.vdot(b, b).real - 1) for a, b in outputs)
     worst = float(fidelities.min())
-    return VerificationResult(worst >= 1 - tolerance, f'{method}_inputs', worst, threshold=1 - tolerance,
+    return VerificationResult(worst >= 1 - tolerance and norm_error <= tolerance, f'{method}_inputs', worst, threshold=1 - tolerance,
                               n_inputs=len(fidelities), fidelities=fidelities,
                               warning='agreement on basis states does not prove equivalence (relative phases)'
                                       if method == 'basis' else None)
@@ -147,7 +151,9 @@ def hoare_triple(pre, circuit, post, qubit_num=None, tolerance=1e-8):
     """{pre} circuit {post}: for every pre-state (vector or density matrix, or a list of them) the output lies in the
     subspace of the projector `post` (a state vector means its one-dimensional projector):
     tr(post U rho U^dagger) >= 1 - tolerance"""
-    states = pre if isinstance(pre, (list, tuple)) else [pre]
+    # a list of numbers is one state vector, a list of arrays / circuits is a list of states (Dec 09, 2026)
+    single = not isinstance(pre, (list, tuple)) or (len(pre) and np.isscalar(pre[0]))
+    states = [np.asarray(pre) if isinstance(pre, (list, tuple)) else pre] if single else list(pre)
     first = as_density(states[0])
     qubit_num = len(first).bit_length() - 1 if qubit_num is None else qubit_num
     U = _unitary(circuit, qubit_num)

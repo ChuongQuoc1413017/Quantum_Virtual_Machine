@@ -59,7 +59,7 @@ def normalized_laplacian_spectrum(network):
     A = network.adjacency_matrix()
     d = A.sum(axis=1)
     inv = np.where(d > 0, 1/np.sqrt(np.where(d > 0, d, 1)), 0)
-    L = np.eye(len(A)) - inv[:, None]*A*inv[None, :]
+    L = np.diag((d > 0).astype(float)) - inv[:, None]*A*inv[None, :]     # isolated node: eigenvalue 0 (Chung)
     return np.sort(np.linalg.eigvalsh(L)) if len(A) else np.zeros(0)
 
 def algebraic_connectivity(network):
@@ -84,6 +84,8 @@ def route_preservation(original, sampled, terminal_pairs):
     (a pair that is missing or disconnected in the sample has fidelity 0)"""
     from Qsun.Qnetwork.Qrouting import path_fidelity
     def best(net, u, v):
+        if u == v:
+            return 1.0 if u in net else 0.0
         path = net.shortest_path(u, v, 'fidelity') if (u in net and v in net) else None
         return path_fidelity(net, path) if path else 0.0
     f_original = np.array([best(original, u, v) for u, v in terminal_pairs])

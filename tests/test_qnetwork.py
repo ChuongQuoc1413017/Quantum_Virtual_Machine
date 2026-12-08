@@ -188,3 +188,53 @@ def test_route_to_itself():
     net = chain_network(3)
     assert route(net, 1, 1) == {'path': [1], 'fidelity': 1.0, 'hops': 0, 'length': 0.0, 'expected_time': 0.0}
     assert transmit_logical(net, 1, 1, 'five', 100, seed=0)['encoded_error'] == 0.0
+
+"""
+regressions of the bug report of Dec 08, 2026 (fixed on Dec 09, 2026)
+"""
+def test_contracted_keeps_hidden_route_better_than_direct_link():          # N1
+    net = random_network(10, .3, seed=28, gate_fidelity=.95)
+    keep = [7, 6, 9, 2, 1]
+    pairs = [(a, b) for i, a in enumerate(keep) for b in keep[i + 1:]]
+    assert route_preservation(net, net.subnetwork(keep, 'contracted'), pairs)['error'] < 1e-12
+
+def test_expected_time_long_chain():                                      # N2
+    chain = RepeaterChain.uniform(600, 2, coherence_time=1.0)
+    p, tau = chain.p[0], chain.tau[0]
+    closed_form = (2/p - 1/(2*p - p*p))*tau
+    assert chain.expected_time() == pytest.approx(closed_form, rel=1e-9)
+
+def test_samplers_budget_and_walk():                                       # S1, S2, S3, S8
+    assert len(random_walk(chain_network(8), 8, seed=216)) == 8
+    for sampler in SAMPLERS.values():
+        assert sampler(chain_network(10), 0, seed=0) == []
+        assert sampler(QuantumNetwork(), 0, seed=0) == []
+    assert functional_sampling(chain_network(10), 0, spectral_objective(), seed=0) == []
+    nodes = functional_sampling(chain_network(10), 4, spectral_objective(), start=[0, 0, 1], seed=0)
+    assert len(nodes) == 4 and len(set(nodes)) == 4
+    with pytest.raises(ValueError):
+        functional_sampling(chain_network(10), 2, spectral_objective(), start=[0, 1, 2, 3], seed=0)
+    disconnected = sum(not chain_network(40).subnetwork(random_walk(chain_network(40), 15, seed=s)).is_connected()
+                       for s in range(100))
+    assert disconnected < 50
+
+def test_route_objective_follows_network_changes():                      # S4
+    C = chain_network(3)
+    objective = route_objective([(0, 2)])
+    assert objective(C, C) == 0
+    C.edge(0, 1)['fidelity'] = 0.5
+    assert objective(C, C) == 0
+
+def test_random_edge_picks_either_end():                                   # S5
+    share = np.mean([random_edge(star_network(4), 1, seed=s)[0] == 0 for s in range(2000)])
+    assert 0.4 < share < 0.6
+
+def test_normalized_laplacian_isolated_node():                            # S6
+    from Qsun.Qnetwork.Qmetrics import normalized_laplacian_spectrum
+    net = chain_network(3)
+    net.add_node(3)
+    assert np.allclose(normalized_laplacian_spectrum(net), [0, 0, 1, 2])
+
+def test_route_preservation_same_node():
+    net = chain_network(3)
+    assert route_preservation(net, net, [(1, 1)])['error'] == 0

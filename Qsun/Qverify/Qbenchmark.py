@@ -67,7 +67,12 @@ def cross_check(circuit, tolerance=1e-8):
     text = to_qasm(circuit, version=2)
     qc = QuantumCircuit.from_qasm_str(text)
     reference = np.asarray(Statevector.from_instruction(qc).reverse_qargs().data)
-    psi = np.asarray(circuit.amplitude, dtype=complex)
+    # Updated on Wednesday Dec 09, 2026: the QASM program starts from |0...0>, so Qsun's gate log is replayed from
+    # |0...0> too (a circuit started from a prepared state was reported as disagreeing with Qiskit)
+    from Qsun.Qverify.Qcircuit_verify import _run
+    zero = np.zeros(2**circuit.qubit_num, dtype=complex)
+    zero[0] = 1
+    psi = _run(circuit, circuit.qubit_num, zero)
     F = float(abs(np.vdot(psi, reference))**2)
     return {'fidelity': F, 'agree': F >= 1 - tolerance, 'qasm': text}
 
