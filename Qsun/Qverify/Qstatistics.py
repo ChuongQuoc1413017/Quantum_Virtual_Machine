@@ -82,8 +82,13 @@ def measure_pauli(state, pauli, shots, rng=None):
 """
 finite-sample bounds
 """
+def _check_eps_delta(epsilon, delta):
+    if not epsilon > 0 or not 0 < delta < 1:
+        raise ValueError("epsilon must be > 0 and delta in (0, 1)")
+
 def hoeffding_samples(epsilon, delta, value_range=2.0):
     """samples so that the mean of bounded values (range b - a) is within epsilon with probability >= 1 - delta"""
+    _check_eps_delta(epsilon, delta)
     return int(math.ceil(value_range**2*math.log(2/delta)/(2*epsilon**2)))
 
 def hoeffding_interval(values, delta, value_range=2.0):
@@ -95,15 +100,22 @@ def hoeffding_interval(values, delta, value_range=2.0):
 
 def wilson_interval(successes, n, confidence=0.95):
     """Wilson score interval of a binomial proportion"""
+    if n <= 0:
+        raise ValueError("the interval needs at least one trial")
     z = NormalDist().inv_cdf(1 - (1 - confidence)/2)
     p = successes/n
     centre = (p + z**2/(2*n))/(1 + z**2/n)
     half = z*math.sqrt(p*(1 - p)/n + z**2/(4*n**2))/(1 + z**2/n)
-    return max(0.0, centre - half), min(1.0, centre + half)
+    # Updated on Tuesday Dec 08, 2026: the bounds are exactly 0 / 1 when no / every trial succeeds
+    # (rounding gave 0.9999999999999999, so a theory value of exactly 1 fell outside the interval)
+    lower = 0.0 if successes == 0 else max(0.0, centre - half)
+    upper = 1.0 if successes == n else min(1.0, centre + half)
+    return lower, upper
 
 def samples_to_distinguish(trace_distance, delta):
     """copies so that the Helstrom measurement on each copy + majority vote errs with probability <= delta
     (each copy is right with probability (1 + D)/2; Hoeffding: N >= 2 ln(1/delta)/D^2)"""
+    _check_eps_delta(trace_distance, delta)
     return int(math.ceil(2*math.log(1/delta)/trace_distance**2))
 
 """
@@ -188,6 +200,7 @@ stabilizer testing
 """
 def stabilizer_test_samples(epsilon, delta, n_qubits):
     """number of passed tests that certifies F >= 1 - epsilon with confidence 1 - delta"""
+    _check_eps_delta(epsilon, delta)
     nu = 2**(n_qubits - 1)/(2**n_qubits - 1)
     return int(math.ceil(math.log(delta)/math.log(1 - nu*epsilon)))
 
@@ -316,6 +329,8 @@ def distribution_test(outcomes, counts, expected, delta=0.05):
     for o, c in zip(outcomes, counts):
         observed[int(o, 2) if isinstance(o, str) else int(o)] += c
     N = observed.sum()
+    if N <= 0:
+        raise ValueError("the distribution test needs at least one measured outcome")
     k = len(expected)
     log_2k = k*math.log(2) if k > 60 else math.log(2**k - 2)
     eps = math.sqrt(2*(log_2k + math.log(1/delta))/N)

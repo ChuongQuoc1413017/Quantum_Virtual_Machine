@@ -54,6 +54,7 @@ def _sqrtm(rho):
 
 def fidelity(state_1, state_2):
     """Uhlmann fidelity (squared convention: 1 for equal states, |<a|b>|^2 for pure states)"""
+    _same_size(as_density(state_1), as_density(state_2))
     a, b = as_vector(state_1), as_vector(state_2)
     if a is not None and b is not None:
         return float(abs(np.vdot(a, b))**2)
@@ -64,9 +65,15 @@ def fidelity(state_1, state_2):
     s = _sqrtm(as_density(state_1))
     return float(np.clip(np.sum(np.sqrt(np.clip(np.linalg.eigvalsh(s @ as_density(state_2) @ s), 0, None)))**2, 0, 1))
 
+def _same_size(a, b):
+    if a.shape != b.shape:
+        raise ValueError(f"the two states have different sizes ({len(a)} and {len(b)} amplitudes)")
+
 def trace_distance(state_1, state_2):
     """T(rho, sigma) = sum |eigenvalues of rho - sigma| / 2"""
-    D = as_density(state_1) - as_density(state_2)
+    rho, sigma = as_density(state_1), as_density(state_2)
+    _same_size(rho, sigma)
+    D = rho - sigma
     return float(np.sum(np.abs(np.linalg.eigvalsh((D + D.conj().T)/2)))/2)
 
 def purity(state):

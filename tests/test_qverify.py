@@ -169,3 +169,15 @@ def test_cross_check_with_qiskit():
     pytest.importorskip('qiskit')
     c = ghz_circuit(); G.RZ(c, 2, 0.3); G.T(c, 0)
     assert cross_check(c)['agree']
+
+def test_edge_cases_fixed_on_dec_08():
+    """Wilson bounds at 0 and n successes, clear errors for invalid inputs"""
+    assert wilson_interval(100, 100, 0.99)[1] == 1.0 and wilson_interval(0, 100, 0.99)[0] == 0.0
+    assert verify_grover(2, [0, 1, 2, 3], shots=100, seed=0)                 # theory = 1 exactly
+    for bad in (lambda: hoeffding_samples(0, 0.05), lambda: samples_to_distinguish(0.1, 1.5),
+                lambda: distribution_test([], [], np.ones(4)/4), lambda: wilson_interval(0, 0),
+                lambda: trace_distance(np.array([1, 0]), np.array([1, 0, 0, 0])),
+                lambda: fidelity(np.array([1, 0]), np.eye(4)/4),
+                lambda: circuit_equivalence(np.eye(2), np.eye(4)), lambda: diamond_distance(np.eye(2), np.eye(4))):
+        with pytest.raises(ValueError):
+            bad()

@@ -183,3 +183,8 @@ def test_graph_states_and_models():
     assert probs.sum() == pytest.approx(1) and probs[1] == pytest.approx(probs[3])
     H = network_hamiltonian(chain_network(3), 'heisenberg', J=1.0, h=0.5)
     assert len(H) == 2*3 + 3
+
+def test_route_to_itself():
+    net = chain_network(3)
+    assert route(net, 1, 1) == {'path': [1], 'fidelity': 1.0, 'hops': 0, 'length': 0.0, 'expected_time': 0.0}
+    assert transmit_logical(net, 1, 1, 'five', 100, seed=0)['encoded_error'] == 0.0

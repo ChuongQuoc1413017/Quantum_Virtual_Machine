@@ -117,6 +117,8 @@ def circuit_equivalence(reference, implementation, qubit_num=None, method='unita
                 qubit_num = len(c).bit_length() - 1
     if method == 'unitary':
         U, V = _unitary(reference, qubit_num), _unitary(implementation, qubit_num)
+        if U.shape != V.shape:
+            raise ValueError("the two circuits act on different numbers of qubits")
         distance = unitary_distance(U, V)
         return VerificationResult(distance <= tolerance*np.sqrt(len(U)), 'unitary_equivalence', distance,
                                   threshold=tolerance, process_fidelity=process_fidelity(U, V),

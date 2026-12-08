@@ -101,6 +101,8 @@ def diamond_distance(channel_1, channel_2):
     ||E - F||_diamond is unitarily invariant, so when one channel is a unitary V the other is first rotated back:
     ||E - V||_diamond = ||V^dagger E - id||_diamond (exact whenever V^dagger E is a Pauli channel, e.g. Pauli noise
     on a Clifford circuit)"""
+    if choi_matrix(channel_1).shape != choi_matrix(channel_2).shape:
+        raise ValueError("the two channels act on different numbers of qubits")
     U, V = _is_unitary_channel(channel_1), _is_unitary_channel(channel_2)
     if U is not None and V is not None:
         eigenvalues = np.linalg.eigvals(U.conj().T @ V)

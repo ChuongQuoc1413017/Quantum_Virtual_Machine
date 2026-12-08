@@ -39,6 +39,8 @@ def path_fidelity(network, path, waiting_time=0.0):
 def route(network, source, target, metric='fidelity'):
     """best route and its figures of merit: fidelity (ideal swapping, no waiting), hops, length (km),
     success probability of one round (all links at once), expected generation time (s)"""
+    if source == target:                                   # nothing to distribute (as in transmit_logical)
+        return {'path': [source], 'fidelity': 1.0, 'hops': 0, 'length': 0.0, 'expected_time': 0.0}
     path = network.shortest_path(source, target, metric)
     if path is None:
         return None
