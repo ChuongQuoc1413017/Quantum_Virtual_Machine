@@ -480,3 +480,37 @@ def test_ghz_extraction_is_fault_tolerant():
     assert circuit_logical_error_rate(code, readout, spread, n_shots=20000, seed=0)['logical_error_rate'] == 0
     with pytest.raises(ValueError):
         circuit_logical_error_rate(code, readout, spread, n_shots=10, rule='first')
+
+"""
+codes with k > 1: StabilizerGroup, bivariate bicycle codes, chain-loss layouts (added on Wednesday Dec 09, 2026)
+"""
+def _bb72():
+    return bivariate_bicycle_code(6, 6, [(3, 0), (0, 1), (0, 2)], [(0, 3), (1, 0), (2, 0)], distance=6)
+
+def test_stabilizer_group_matches_stabilizer_code():
+    steane = steane_code()
+    Sx = np.array([pauli_bits(g)[0] for g in steane.stabilizers])
+    Sz = np.array([pauli_bits(g)[1] for g in steane.stabilizers])
+    group = StabilizerGroup('steane', np.vstack([Sx, Sx]), np.vstack([Sz, Sz]), 3)     # redundant rows
+    assert group.k == 1
+    assert all(group.erasure_correctable(E) == steane.erasure_correctable(E)
+               for size in range(8) for E in itertools.combinations(range(7), size))
+    with pytest.raises(ValueError):
+        css_code('bad', [[1, 1]], [[1, 0]])                               # X1X2 and Z1 anticommute
+
+def test_bivariate_bicycle_72_12_6():
+    bb = _bb72()
+    assert (bb.n, bb.k) == (72, 12)
+    rng = np.random.default_rng(0)
+    assert all(bb.erasure_correctable(rng.choice(72, 5, replace=False)) for _ in range(500))     # d = 6
+    assert not bb.erasure_correctable(range(36)) and not bb.erasure_correctable(range(72))
+
+def test_chain_loss_layouts():
+    bb = _bb72()
+    index = lambda u, v, w: 36*u + 6*v + w
+    coble = {(r, s, w): tuple(index(r, v, w) for v in (range(3) if s == 0 else range(3, 6)))
+             for r in (0, 1) for s in (0, 1) for w in range(6)}                              # 3 qubits per chain
+    r = node_erasure_distance(bb, coble, count=True)
+    assert r['distance'] == 3 and r['n_fatal'] == 24 and r['bounds'] == (2, 6)
+    tham = {w: tuple(index(u, v, w) for u in (0, 1) for v in range(6)) for w in range(6)}      # 12 per module
+    assert node_erasure_distance(bb, tham)['distance'] == 2

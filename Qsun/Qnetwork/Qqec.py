@@ -13,7 +13,8 @@ Quantum error correction for quantum networks
         .logical_fidelity           : state-vector trajectories with any Qsun.Qnoise channel (amplitude damping, ...),
                                       projective syndrome measurement, correction, fidelity with the ideal state
     codes        : repetition_code (bit or phase flip), shor_code [[9,1,3]], steane_code [[7,1,3]],
-                   five_qubit_code [[5,1,3]]
+                   five_qubit_code [[5,1,3]]; StabilizerGroup / css_code / bivariate_bicycle_code: any k, erasure
+                   analysis only (e.g. the [[72, 12, 6]] bivariate bicycle code)
     network level: path_pauli_channel (a qubit sent along a path), teleportation_channel (a qubit teleported with
                    a Bell-diagonal pair), transmit_logical (encoded vs unencoded transmission between two nodes),
                    DistributedQEC (physical qubits of one logical qubit stored on different nodes)
@@ -41,7 +42,7 @@ Quantum error correction for quantum networks
 
 References: D. Gottesman, PhD thesis, arXiv:quant-ph/9705052 (1997); P. W. Shor, Phys. Rev. A 52, R2493 (1995);
             A. M. Steane, Phys. Rev. Lett. 77, 793 (1996); R. Laflamme et al., Phys. Rev. Lett. 77, 198 (1996);
-            C. Gidney, Quantum 5, 497 (2021) (Stim); J. Eisert et al., Phys. Rev. A 62, 052317 (2000) (remote CNOT); M. Grassl et al., Phys. Rev. A 56, 33 (1997) (erasures);
+            C. Gidney, Quantum 5, 497 (2021) (Stim); S. Bravyi et al., Nature 627, 778 (2024) (bivariate bicycle codes); J. Eisert et al., Phys. Rev. A 62, 052317 (2000) (remote CNOT); M. Grassl et al., Phys. Rev. A 56, 33 (1997) (erasures);
             S. Muralidharan et al., Sci. Rep. 6, 20463 (2016) (QEC-based quantum networks)
 """
 import itertools
@@ -381,6 +382,75 @@ class StabilizerCode:
         values = np.array(values)
         return {'fidelity': float(values.mean()), 'stderr': float(values.std(ddof=1)/np.sqrt(len(values))) if len(values) > 1 else 0.0}
 
+def _gf2_rank_ints(rows):
+    """rank over GF(2) of rows stored as Python integers (bit b = column b): XOR basis, fast for wide matrices"""
+    pivots = {}
+    for v in rows:
+        while v:
+            top = v.bit_length() - 1
+            if top in pivots:
+                v ^= pivots[top]
+            else:
+                pivots[top] = v
+                break
+    return len(pivots)
+
+class StabilizerGroup:
+    def __init__(self, name, stabilizers_x, stabilizers_z, distance=None):
+        """a stabilizer code with any number k of logical qubits, given by the binary matrices (x part, z part) of
+        its generators (rows may be redundant, e.g. the check matrices of a CSS code); provides the exact erasure
+        test used by node_erasure_distance / node_failure_rate (no decoder)
+        Created on Wednesday Dec 09, 2026 (codes with k > 1, e.g. bivariate bicycle codes)"""
+        Sx = np.asarray(stabilizers_x, dtype=np.uint8) % 2
+        Sz = np.asarray(stabilizers_z, dtype=np.uint8) % 2
+        if Sx.shape != Sz.shape:
+            raise ValueError("the x and z parts must have the same shape")
+        self.name = name
+        self.n = Sx.shape[1]
+        self._rows = [int(''.join(map(str, np.concatenate([z[::-1], x[::-1]]))), 2) for x, z in zip(Sx, Sz)]
+        # bit q: x on qubit q, bit n + q: z on qubit q
+        commute = (Sx.astype(np.int64) @ Sz.T.astype(np.int64) + Sz.astype(np.int64) @ Sx.T.astype(np.int64)) % 2
+        if commute.any():
+            raise ValueError("the stabilizers do not commute")
+        self.rank = _gf2_rank_ints(self._rows)
+        self.k = self.n - self.rank
+        self.distance = distance
+        self._correctable = {}
+
+    def __repr__(self):
+        d = f', {self.distance}' if self.distance else ''
+        return f"StabilizerGroup('{self.name}', [[{self.n}, {self.k}{d}]])"
+
+    def erasure_correctable(self, erased):
+        """True if all k logical qubits survive the loss of the qubits in `erased` (no nontrivial logical operator
+        supported on them): 2|E| - rank(S_E) = rank(S) - rank(S_notE) (the rank test of StabilizerCode, with
+        rank(S) in place of the number of generators, since rows may be redundant)"""
+        E = tuple(sorted(set(int(q) for q in erased)))
+        if E not in self._correctable:
+            mask = sum((1 << q) | (1 << (self.n + q)) for q in E)
+            on_E = _gf2_rank_ints([r & mask for r in self._rows])
+            on_rest = _gf2_rank_ints([r & ~mask for r in self._rows])
+            self._correctable[E] = 2*len(E) - on_E == self.rank - on_rest
+        return self._correctable[E]
+
+def css_code(name, H_x, H_z, distance=None):
+    """CSS code from its check matrices: X stabilizers = rows of H_x, Z stabilizers = rows of H_z"""
+    H_x, H_z = np.asarray(H_x) % 2, np.asarray(H_z) % 2
+    zeros_x, zeros_z = np.zeros_like(H_x), np.zeros_like(H_z)
+    return StabilizerGroup(name, np.vstack([H_x, zeros_z]), np.vstack([zeros_x, H_z]), distance)
+
+def bivariate_bicycle_code(l, m, A, B, distance=None, name=None):
+    """bivariate bicycle code (Bravyi et al. 2024): x = S_l (x) I_m, y = I_l (x) S_m (S cyclic shifts),
+    A, B = lists of exponent pairs (i, j) meaning sums of x^i y^j; H_X = [A | B], H_Z = [B^T | A^T];
+    data qubit (u, v, w) (u = 0 for the A block, 1 for the B block) has index u l m + v m + w
+    e.g. [[72, 12, 6]]: l = m = 6, A = [(3, 0), (0, 1), (0, 2)], B = [(0, 3), (1, 0), (2, 0)]"""
+    S = lambda size: np.roll(np.eye(size, dtype=np.int64), 1, axis=1)
+    x, y = np.kron(S(l), np.eye(m, dtype=np.int64)), np.kron(np.eye(l, dtype=np.int64), S(m))
+    poly = lambda terms: sum(np.linalg.matrix_power(x, i) @ np.linalg.matrix_power(y, j) for i, j in terms) % 2
+    Am, Bm = poly(A), poly(B)
+    code = css_code(name or f'BB l={l} m={m}', np.hstack([Am, Bm]), np.hstack([Bm.T, Am.T]), distance)
+    return code
+
 """
 codes
 """
@@ -405,8 +475,9 @@ def five_qubit_code():
     return StabilizerCode('five-qubit', stabilizers, 'XXXXX', 'ZZZZZ', distance=3)
 
 def get_code(code):
-    """a StabilizerCode from its name ('bit', 'phase', 'shor', 'steane', 'five') or the code itself"""
-    if isinstance(code, StabilizerCode):
+    """a StabilizerCode from its name ('bit', 'phase', 'shor', 'steane', 'five') or the code itself
+    (a StabilizerGroup is also accepted: the network-distance functions only need its erasure test)"""
+    if isinstance(code, (StabilizerCode, StabilizerGroup)):
         return code
     builders = {'bit': lambda: repetition_code(3, 'bit'), 'phase': lambda: repetition_code(3, 'phase'),
                 'shor': shor_code, 'steane': steane_code, 'five': five_qubit_code}

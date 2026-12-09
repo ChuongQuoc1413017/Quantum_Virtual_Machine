@@ -27,7 +27,7 @@ from Qsun.Qnetwork.Qprotocols import (teleportation_circuit, teleport, average_t
                                       purification_rounds, decohere, generate_pair)
 from Qsun.Qnetwork.Qrouting import (path_fidelity, route, routing_table, best_fidelity_matrix, RepeaterChain,
                                     distribute_entanglement)
-from Qsun.Qnetwork.Qqec import (StabilizerCode, repetition_code, shor_code, steane_code, five_qubit_code, get_code,
+from Qsun.Qnetwork.Qqec import (StabilizerCode, StabilizerGroup, css_code, bivariate_bicycle_code, repetition_code, shor_code, steane_code, five_qubit_code, get_code,
                                 path_pauli_channel, teleportation_channel, transmit_logical, DistributedQEC, exposure,
                                 node_disjoint_routes, node_erasure_distance, node_failure_rate, leading_failure_rate,
                                 correlated_logical_error_rate, estimated_logical_error_rate, qubit_pauli_noise, placement_exposure,
