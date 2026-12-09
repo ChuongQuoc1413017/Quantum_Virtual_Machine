@@ -35,6 +35,14 @@ Changelog
   - New sub-package ``Qsun.Qanalysis``: entanglement, coherence and magic measures, circuit resource counting (T-count, depth), classical-simulation cost, query complexity, complexity profiles, scaling fits, expressibility and barren-plateau analysis.
   - New circuit drawings (``Qsun/Qvisual.py``): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (``draw()``). Gates record their angles, and ``S`` and ``T`` now appear as a single gate.
   - New example notebooks in ``examples/``: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning, algorithm analysis, quantum finance, and a comparison with Qsun 1.0, Qiskit, PennyLane, Cirq and Qulacs.
+  - Dec 10, 2026: new module ``Qsun.Qnetwork.Qtomography`` (partial-access tomography of network graph states):
+
+    - Region views: ``region_stabilizers``, ``same_region_view``, ``fiber_size`` and ``hidden_links`` describe exactly what an observer holding some nodes sees, with GF(2) linear algebra (no state vector).
+    - k-views: ``k_view_twin`` finds a different network with the same k-node reduced states (exact). ``identification_bound`` is a proved bound, at most floor(2n/3), and ``two_hub_network`` builds networks that need floor(2n/3)-node regions.
+    - Finite copies: ``sample_region`` (exact stabilizer sampler, optional noisy links from the networks' Werner parameters), ``learn_region``, ``copies_needed``, ``identification_copies`` and ``identify_network`` (graph-aware bases: O(Δ² log n) copies per observer without noise).
+    - Link tomography: ``link_design_matrix``, ``link_identifiable``, ``estimate_link`` and ``estimate_links`` (Werner parameters from graph-state marginals).
+    - 9 regression tests against Qsun reduced states, exact noisy density matrices and brute force.
+
   - Dec 09, 2026, fixes in ``Qnetwork``, ``Qqasm`` and ``Qverify``:
 
     - ``subnetwork(mode='contracted')`` keeps a hidden route that is better than a direct link, so best-route fidelities equal the original network's.

@@ -514,3 +514,130 @@ def test_chain_loss_layouts():
     assert r['distance'] == 3 and r['n_fatal'] == 24 and r['bounds'] == (2, 6)
     tham = {w: tuple(index(u, v, w) for u in (0, 1) for v in range(6)) for w in range(6)}      # 12 per module
     assert node_erasure_distance(bb, tham)['distance'] == 2
+
+"""
+Qtomography: partial-access tomography of network graph states (Dec 10, 2026)
+"""
+from Qsun.Qnetwork import Qtomography as Qt
+from Qsun.Qverify import reduced_state, pauli_expectation
+from Qsun.Qverify.Qstatistics import rotated_probabilities
+
+def _edges(net):
+    return {frozenset(e) for e in net.edge_list()}
+
+def _graph(n, edges):
+    net = QuantumNetwork('g')
+    for v in range(n):
+        net.add_node(v)
+    for u, v in edges:
+        net.add_edge(u, v)
+    return net
+
+def test_region_view_matches_reduced_state():
+    net = random_network(8, 0.4, seed=3)
+    R = net.node_list()[:4]
+    index = {v: i for i, v in enumerate(net.node_list())}
+    rho = reduced_state(graph_state(net), [index[v] for v in R])
+    stab = Qt.region_stabilizers(net, R)
+    for P in map(''.join, itertools.product('IXYZ', repeat=4)):
+        if P != 'IIII':
+            assert pauli_expectation(rho, P) == pytest.approx(stab.get(P, 0), abs=1e-9)
+    assert len(stab) + 1 == 2**(4 - graph_state_entropy(net, R))                 # |S_R| = 2^(|R| - cut-rank)
+
+def test_fiber_size_counts_labelled_graphs():
+    net = _graph(5, [(0, 1), (0, 3), (1, 4), (2, 3), (3, 4)])
+    R = [0, 1, 2]
+    pairs = list(itertools.combinations(range(5), 2))
+    same = sum(Qt.same_region_view(net, _graph(5, [p for i, p in enumerate(pairs) if code >> i & 1]), R)
+               for code in range(2**len(pairs)))
+    assert same == pytest.approx(2**Qt.fiber_size(net, R)[0])
+
+def test_hidden_links():
+    assert Qt.hidden_links(_graph(4, [(0, 3), (1, 2)]), [0, 1]) == [(0, 1)]          # rho_R = I/4 with or without 0-1
+    k22 = _graph(6, [(4, 0), (4, 1), (5, 2), (5, 3), (0, 1)])
+    assert sorted(Qt.hidden_links(k22, [0, 1, 2, 3])) == [(0, 2), (0, 3), (1, 2), (1, 3)]
+    twin = _graph(6, k22.edge_list() + [(0, 2), (0, 3), (1, 2), (1, 3)])
+    assert Qt.same_region_view(k22, twin, [0, 1, 2, 3])
+
+def test_k_view_twin_against_brute_force():
+    pairs = list(itertools.combinations(range(5), 2))
+    graphs = [_graph(5, [p for i, p in enumerate(pairs) if code >> i & 1]) for code in range(2**len(pairs))]
+    rng = np.random.default_rng(0)
+    for k in (2, 3):
+        regions = list(itertools.combinations(range(5), k))
+        views = [tuple(tuple(sorted(Qt.region_stabilizers(g, list(R)).items())) for R in regions) for g in graphs]
+        count = {}
+        for v in views:
+            count[v] = count.get(v, 0) + 1
+        for i in rng.choice(len(graphs), 40, replace=False):
+            twin, status = Qt.k_view_twin(graphs[i], k)
+            assert (status == 'unique') == (count[views[i]] == 1)
+            if twin is not None:
+                assert all(Qt.same_region_view(graphs[i], twin, list(R)) for R in regions)
+
+def test_two_thirds_bound():
+    F, Fp = Qt.two_hub_network(2, 2, 3), Qt.two_hub_network(2, 2, 3, link=True)     # 9 nodes: floor(2n/3) = 6
+    twin, status = Qt.k_view_twin(F, 5)
+    assert status == 'twin' and _edges(twin) == _edges(Fp)
+    assert Qt.k_view_twin(F, 6)[1] == 'unique' and Qt.identification_bound(F) == 6
+    for seed in range(5):
+        net = random_network(8, 0.4, seed=seed)
+        k = Qt.identification_bound(net)
+        assert k <= 2*8//3 and Qt.k_view_twin(net, k)[1] == 'unique'
+
+def test_sampler_matches_qsun_probabilities():
+    net = random_network(7, 0.45, seed=1)
+    R = net.node_list()[:3]
+    index = {v: i for i, v in enumerate(net.node_list())}
+    rho = reduced_state(graph_state(net), [index[v] for v in R])
+    for letter, probs in (('X', (1, 0, 0)), ('Y', (0, 1, 0))):
+        bases, bits = Qt.sample_region(net, R, 40000, probs=probs, seed=2)
+        freq = np.bincount(bits @ np.array([4, 2, 1]), minlength=8)/len(bits)
+        assert 0.5*np.abs(freq - rotated_probabilities(rho, letter*3)).sum() < 0.02
+
+def test_learn_region_and_identify_network():
+    net = random_network(9, 0.35, seed=4)
+    R = net.node_list()[:4]
+    m, N = Qt.copies_needed(4, 0.05)
+    learned = Qt.learn_region(*Qt.sample_region(net, R, N, seed=5), m)
+    assert {P: round(v) for P, v in learned.items()} == Qt.region_stabilizers(net, R)
+    found, params = Qt.identify_network(ring_network(8), seed=1)
+    assert found is not None and _edges(found) == _edges(ring_network(8)) and params['copies'] < 1000
+
+def test_noisy_links():
+    net = ring_network(4)
+    rng = np.random.default_rng(3)
+    for u, v in net.edge_list():
+        net.add_edge(u, v, fidelity=float(rng.uniform(0.8, 0.99)))
+    nodes = net.node_list()
+    psi = np.asarray(graph_state(net).amplitude)
+    signs = np.array([[(-1)**(i >> (3 - q) & 1) for i in range(16)] for q in range(4)])
+    links = [(nodes.index(u), nodes.index(v), net.werner(u, v)) for u, v in net.edge_list()]
+    rho = np.zeros((16, 16), dtype=complex)
+    for pattern in itertools.product(range(4), repeat=len(links)):          # exact mixture over the Z errors
+        p, phase = 1.0, np.ones(16)
+        for (u, v, w), e in zip(links, pattern):
+            p *= (1 + 3*w)/4 if e == 0 else (1 - w)/4
+            phase = phase*(signs[u] if e in (1, 3) else 1)*(signs[v] if e in (2, 3) else 1)
+        rho += p*np.outer(phase*psi, (phase*psi).conj())
+    R = nodes[:3]
+    rhoR = reduced_state(rho, [0, 1, 2])
+    for P in map(''.join, itertools.product('IXYZ', repeat=3)):
+        if P != 'III':
+            assert pauli_expectation(rhoR, P) == pytest.approx(Qt.noisy_expectation(net, P, R), abs=1e-9)
+    noisy_ring = ring_network(6, fidelity=0.95)
+    found, params = Qt.identify_network(noisy_ring, noise=True, seed=2)
+    assert found is not None and _edges(found) == _edges(noisy_ring) and params['threshold'] < 1
+
+def test_link_tomography():
+    generators = lambda net: [[v] for v in net.node_list()]
+    assert Qt.link_identifiable(ring_network(7), sets=generators(ring_network(7))) == (7, 7)      # odd cycle
+    assert Qt.link_identifiable(ring_network(8), sets=generators(ring_network(8))) == (7, 8)      # even cycle
+    assert Qt.link_identifiable(ring_network(8), k=4) == (8, 8)
+    assert Qt.link_identifiable(star_network(5), k=2) == (5, 5)                                   # pendant links
+    net = ring_network(6)
+    rng = np.random.default_rng(4)
+    for u, v in net.edge_list():
+        net.add_edge(u, v, fidelity=float(rng.uniform(0.85, 0.99)))
+    estimates = Qt.estimate_links(net, 200000, seed=5)
+    assert max(abs(w - net.werner(*e)) for e, w in estimates.items()) < 0.06

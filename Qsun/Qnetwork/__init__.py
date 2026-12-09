@@ -17,6 +17,8 @@ Qsun.Qnetwork: quantum networks, network sampling and quantum error correction a
                   (route_sampling, functional_sampling)
     Qmodels     : graph states, their stabilizers and entanglement, continuous-time quantum walks, network Hamiltonians
     Qmetrics    : structural and quantum preservation metrics, compare_networks
+    Qtomography : partial-access tomography of network graph states (region views, k-view twins and the
+                  floor(2n/3) identification bound, finite-copy learners with noisy links, link tomography)
 """
 from Qsun.Qnetwork.Qgraph import (QuantumNetwork, chain_network, ring_network, star_network, grid_network,
                                   random_network, waxman_network)
@@ -40,3 +42,8 @@ from Qsun.Qnetwork.Qmodels import (graph_state, graph_state_stabilizers, graph_s
                                    continuous_walk, network_hamiltonian)
 from Qsun.Qnetwork.Qmetrics import (degree_distribution, degree_distance, clustering_coefficient, average_path_length,
                                     algebraic_connectivity, spectral_distance, route_preservation, compare_networks)
+from Qsun.Qnetwork.Qtomography import (region_stabilizers, same_region_view, fiber_size, hidden_links, k_view_twin,
+                                       identification_bound, two_hub_network, sample_region, noisy_expectation,
+                                       string_mean, region_means, learn_region, copies_needed, identification_copies,
+                                       identify_network, link_design_matrix, link_identifiable, estimate_link,
+                                       estimate_links)
