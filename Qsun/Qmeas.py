@@ -8,7 +8,7 @@ import numpy as np
 import math
 from Qsun.Qwave import basis_states
 from Qsun.Qgates import _amplitude, _check, _split, _slice
-from Qsun.Qbackend import to_numpy, array_module, is_jax
+from Qsun.Qbackend import to_numpy, array_module, is_jax, is_tracer
 
 def _scalar(value):
     """a Python float, or a JAX scalar with the 'jax' backend (so jax.grad / jax.jit can trace expectations)"""
@@ -39,6 +39,14 @@ def _prob_0(wavefunction, n):
 
 def measure_one(wavefunction, n):
     """return a probability of |0> and |1> of qubit n"""
+    amplitude = _amplitude(wavefunction)
+    if is_tracer(amplitude):
+        # Updated on Wednesday Dec 09, 2026: inside jax.grad / jax.jit the probability stays a JAX value
+        _check(wavefunction.qubit_num, n)
+        view, axis = _split(amplitude, wavefunction.qubit_num, [n])
+        a_0 = _slice(view, axis, {n: 0})
+        prob_0 = array_module(a_0).vdot(a_0, a_0).real
+        return array_module(a_0).stack([prob_0, 1 - prob_0])
     prob_0 = round(_prob_0(wavefunction, n)[0], 10)
     return np.array([prob_0, 1 - prob_0])
 
@@ -115,6 +123,8 @@ def register_probabilities(wavefunction, qubits):
     marginal = probs.sum(axis=others) if others else probs
     order = sorted(qubits)
     marginal = marginal.transpose([order.index(q) for q in qubits])
+    if is_tracer(marginal):                       # Updated on Wednesday Dec 09, 2026: traced (jax.grad / jax.jit)
+        return marginal.reshape(-1)
     return to_numpy(marginal.reshape(-1))
 
 def measure_register(wavefunction, qubits, n_samples):

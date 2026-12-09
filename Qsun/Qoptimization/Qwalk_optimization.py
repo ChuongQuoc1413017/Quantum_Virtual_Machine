@@ -25,10 +25,13 @@ def ctqw_complete(wavefunction, t, feasible=None):
     once, so the walk was not unitary (the probabilities no longer summed to 1); the set is now made unique"""
     amplitude = _amplitude(wavefunction)
     if is_jax(amplitude):                      # JAX arrays are immutable: store the new array
+        import jax.numpy as jnp
+        phase = jnp.exp(-1j*t) - 1                 # Updated on Wednesday Dec 09, 2026: t may be traced (jax.grad)
         if feasible is None:
-            wavefunction.amplitude = amplitude + (np.exp(-1j*t) - 1)*amplitude.mean()
+            wavefunction.amplitude = amplitude + phase*amplitude.mean()
         else:
-            wavefunction.amplitude = amplitude.at[feasible].add((np.exp(-1j*t) - 1)*amplitude[feasible].mean())
+            feasible = np.asarray(feasible)           # JAX indexes with arrays, not lists
+            wavefunction.amplitude = amplitude.at[feasible].add(phase*amplitude[feasible].mean())
     elif feasible is None:
         amplitude += (np.exp(-1j*t) - 1)*np.mean(amplitude)
     else:

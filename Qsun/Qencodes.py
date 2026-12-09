@@ -11,12 +11,29 @@ from Qsun import Qbackend
 import numpy as np
 import math
 
+"""
+Updated on Wednesday Dec 09, 2026: JAX samples and parameters (the 'jax' backend) are kept as JAX arrays, so
+jax.grad / jax.jit / jax.vmap work over the data and the trainable parameters of every encoding
+"""
+def _array(values, dtype=None):
+    """a NumPy array, or the JAX array itself (it may be traced)"""
+    if Qbackend.is_jax(values):
+        return values
+    return np.array(values) if dtype is None else np.asarray(values, dtype=dtype)
+
+def _xp(sample):
+    """array module used to build a state vector: jax.numpy with the 'jax' backend or for traced samples"""
+    if Qbackend.is_tracer(sample) or Qbackend.get_backend()['name'] == 'jax':
+        import jax.numpy as jnp
+        return jnp
+    return np
+
 def amplitude_encode(sample):
     '''Encode the who datapoint into the amplitude to qubits'''
     # Updated on Friday Dec 04, 2026: lists and complex samples are accepted (the norm is sqrt(sum |x|^2))
-    sample = np.asarray(sample)
-    norm = np.linalg.norm(sample)
-    if sample.ndim != 1 or len(sample) == 0 or norm == 0:
+    sample = _array(sample)
+    norm = _xp(sample).linalg.norm(sample)
+    if sample.ndim != 1 or len(sample) == 0 or (not Qbackend.is_tracer(norm) and norm == 0):
         raise ValueError("amplitude_encode needs a non-zero 1D sample")
     qubit_num = int(math.ceil(np.log2(len(sample))))
     circuit_initial = Qubit(qubit_num)
@@ -30,31 +47,34 @@ def amplitude_encode(sample):
 
 def qubit_encode(sample):
     '''Encode each feature into one qubit by using the rotation gate'''
+    xp = _xp(sample)
     circuit_initial = Qubit(len(sample))
-    ampli_vec = np.array([np.cos(sample[0]/2), -np.sin(sample[0]/2)])
+    ampli_vec = xp.array([xp.cos(sample[0]/2), -xp.sin(sample[0]/2)])
     for i in range(1, len(sample)):
-        ampli_vec = np.kron(ampli_vec, np.array([np.cos(sample[i]/2), -np.sin(sample[i]/2)]))
+        ampli_vec = xp.kron(ampli_vec, xp.array([xp.cos(sample[i]/2), -xp.sin(sample[i]/2)]))
     circuit_initial.amplitude = ampli_vec
     return circuit_initial
 
 def dense_encode(sample):
     '''Encode two features into one qubit by using the rotation gate'''
     qubit_num = int(len(sample)/2)
+    xp = _xp(sample)
     circuit_initial = Qubit(qubit_num)
-    ampli_vec = np.array([np.cos(sample[0+qubit_num]/2)*np.cos(sample[0]/2) - 1j*np.sin(sample[0+qubit_num]/2)*np.sin(sample[0]/2),
-                          -np.sin(sample[0+qubit_num]/2)*np.cos(sample[0]/2) - 1j*np.cos(sample[0+qubit_num]/2)*np.sin(sample[0]/2)])
+    ampli_vec = xp.array([xp.cos(sample[0+qubit_num]/2)*xp.cos(sample[0]/2) - 1j*xp.sin(sample[0+qubit_num]/2)*xp.sin(sample[0]/2),
+                          -xp.sin(sample[0+qubit_num]/2)*xp.cos(sample[0]/2) - 1j*xp.cos(sample[0+qubit_num]/2)*xp.sin(sample[0]/2)])
     for i in range(1, qubit_num):
-        ampli_vec = np.kron(ampli_vec, np.array([np.cos(sample[i+qubit_num]/2)*np.cos(sample[i]/2) - 1j*np.sin(sample[i+qubit_num]/2)*np.sin(sample[i]/2),
-                                      -np.sin(sample[i+qubit_num]/2)*np.cos(sample[i]/2) - 1j*np.cos(sample[i+qubit_num]/2)*np.sin(sample[i]/2)]))
+        ampli_vec = xp.kron(ampli_vec, xp.array([xp.cos(sample[i+qubit_num]/2)*xp.cos(sample[i]/2) - 1j*xp.sin(sample[i+qubit_num]/2)*xp.sin(sample[i]/2),
+                                      -xp.sin(sample[i+qubit_num]/2)*xp.cos(sample[i]/2) - 1j*xp.cos(sample[i+qubit_num]/2)*xp.sin(sample[i]/2)]))
     circuit_initial.amplitude = ampli_vec
     return circuit_initial
 
 def unit_encode(sample):
     '''Encode each feature into one qubit's amplitude by using the square root function'''
+    xp = _xp(sample)
     circuit_initial = Qubit(len(sample))
-    ampli_vec = np.array([np.sqrt(sample[0]), np.sqrt(1-sample[0])])
+    ampli_vec = xp.array([xp.sqrt(sample[0]), xp.sqrt(1-sample[0])])
     for i in range(1, len(sample)):
-        ampli_vec = np.kron(ampli_vec, np.array([np.sqrt(sample[i]), np.sqrt(1-sample[i])]))
+        ampli_vec = xp.kron(ampli_vec, xp.array([xp.sqrt(sample[i]), xp.sqrt(1-sample[i])]))
     circuit_initial.amplitude = ampli_vec
     return circuit_initial
 
@@ -81,13 +101,13 @@ def entangle(circuit, entanglement):
 Updated on Thursday Jan 1, 2026
 """
 def YZ_CX_encode(sample, params=None, n_layers=2):
-    sample = np.array(sample)
+    sample = _array(sample)
     n_qubit = len(sample)
     expected_params = n_qubit * 2 * n_layers    
     if params is None:
         params = np.random.uniform(0, 2*np.pi, size=expected_params)
     else:
-        params = np.array(params)
+        params = _array(params)
         if len(params) != expected_params:
             raise ValueError(
                 f"Expected {expected_params} parameters "
@@ -111,7 +131,7 @@ def YZ_CX_encode(sample, params=None, n_layers=2):
     return circuit_initial
 
 def HighDim_encode(sample):
-    sample = np.array(sample)
+    sample = _array(sample)
     n_qubit = len(sample)
     circuit_initial = Qubit(n_qubit)
     for q in range(n_qubit):
@@ -137,9 +157,9 @@ def HighDim_encode(sample):
     return circuit_initial
 
 def HZY_CZ_encode(sample, params=None, n_layers=2, closed=True):
-    sample = np.array(sample)
+    sample = _array(sample)
     n_qubit = len(sample)
-    feature_vector = np.array([sample[i % n_qubit] for i in range(n_qubit)])
+    feature_vector = _xp(sample).asarray([sample[i % n_qubit] for i in range(n_qubit)])
     params_per_layer = n_qubit
     if n_qubit > 2:
         params_per_layer += n_qubit if closed else (n_qubit - 1)
@@ -147,7 +167,7 @@ def HZY_CZ_encode(sample, params=None, n_layers=2, closed=True):
     if params is None:
         params = np.random.rand(total_params)
     else:
-        params = np.asarray(params, dtype=float)
+        params = _array(params, dtype=float)
         if len(params) < total_params:
             raise ValueError(f"Need {total_params} params, got {len(params)}")
     circuit_initial = Qubit(n_qubit)
@@ -168,7 +188,7 @@ def HZY_CZ_encode(sample, params=None, n_layers=2, closed=True):
     return circuit_initial
 
 def Chebyshev_encode(sample, params=None, n_layers=2):
-    sample = np.array(sample)
+    sample = _array(sample)
     n_qubit = len(sample)
     circuit_initial = Qubit(n_qubit)
     crz_params_per_layer = n_qubit  
@@ -177,14 +197,14 @@ def Chebyshev_encode(sample, params=None, n_layers=2):
     if params is None:
         params = np.random.uniform(0, np.pi, size=total_num_params)
     else: 
-        params = np.asarray(params, dtype=float)
+        params = _array(params, dtype=float)
     idx = 0
     for q in range(n_qubit):
         RY(circuit_initial, q, params[idx])
         idx += 1
     for layer in range(n_layers):
         for q in range(n_qubit):
-            angle = params[idx] * np.arccos(np.clip(sample[q], -1, 1))
+            angle = params[idx] * _xp(sample).arccos(_xp(sample).clip(sample[q], -1, 1))
             RX(circuit_initial, q, angle)
             idx += 1
         for q in range(0, n_qubit - 1, 2):
@@ -204,14 +224,14 @@ def Chebyshev_encode(sample, params=None, n_layers=2):
     return circuit_initial
 
 def ParamZFeatureMap_encode(sample, params=None, n_layers=2):
-    sample = np.array(sample)
+    sample = _array(sample)
     n_qubit = len(sample)
     circuit_initial = Qubit(n_qubit)
     num_params = n_layers * n_qubit
     if params is None:
         params = np.random.uniform(0, np.pi, size=num_params)
     else: 
-        params = np.asarray(params, dtype=float)
+        params = _array(params, dtype=float)
     idx = 0
     for layer in range(n_layers):
         for q in range(n_qubit):
@@ -224,7 +244,7 @@ def ParamZFeatureMap_encode(sample, params=None, n_layers=2):
     return circuit_initial
 
 def SeparableRXEncoding_encode(sample):
-    sample = np.array(sample)
+    sample = _array(sample)
     n_qubit = len(sample)
     circuit_initial = Qubit(n_qubit)
     for q in range(n_qubit):
@@ -234,7 +254,7 @@ def SeparableRXEncoding_encode(sample):
     return circuit_initial
 
 def HardwareEfficientEmbeddingRx_encode(sample, n_layers=2):
-    sample = np.array(sample)
+    sample = _array(sample)
     n_qubit = len(sample)
     circuit_initial = Qubit(n_qubit)
     for layer in range(n_layers):
@@ -246,7 +266,7 @@ def HardwareEfficientEmbeddingRx_encode(sample, n_layers=2):
     return circuit_initial
 
 def ZFeatureMap_encode(sample, n_layers=2):
-    sample = np.array(sample)
+    sample = _array(sample)
     n_qubit = len(sample)
     circuit_initial = Qubit(n_qubit)
     for layer in range(n_layers):
@@ -261,7 +281,7 @@ def ZZFeatureMap_encode(sample, n_layers=2, entanglement="linear"):
     # entangling gate; it now raises, as entangle() does
     if entanglement not in ("linear", "circular", "full"):
         raise ValueError("entanglement must be 'linear', 'circular' or 'full'")
-    sample = np.array(sample)
+    sample = _array(sample)
     n_qubit = len(sample)
     circuit_initial = Qubit(n_qubit)
     for layer in range(n_layers):

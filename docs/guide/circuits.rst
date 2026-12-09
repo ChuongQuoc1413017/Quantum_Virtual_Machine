@@ -121,7 +121,7 @@ The gate API is the same for every backend. Choose the backend once, before you 
      value, gradient = jax.jit(jax.value_and_grad(energy))(jnp.array([0.3, 1.2]))   # exact gradient in one pass
      values = jax.vmap(energy)(jnp.array([[0.1, 0.2], [0.3, 0.4]]))                  # a batch of angles
 
-  The backend turns on JAX double precision (``jax_enable_x64``), so results agree with the NumPy backend to rounding. Automatic differentiation works on the simulator only; on hardware, use the parameter-shift rule (``Qsun.Qoptimization.parameter_shift_gradient``). The core modules (``Qgates``, ``Qmeas``, ``Qwave``, ``Qencodes``), the Grover oracles and diffusion, and the QWOA walks support JAX arrays. Random measurement outcomes (``measure_all``, ``collapse_one``) are sampled with NumPy and cannot be differentiated.
+  The backend turns on JAX double precision (``jax_enable_x64``), so results agree with the NumPy backend to rounding. Automatic differentiation works on the simulator only; on hardware, use the parameter-shift rule (``Qsun.Qoptimization.parameter_shift_gradient``). The core modules (``Qgates``, ``Qmeas``, ``Qwave``, ``Qencodes``), the Grover oracles and diffusion, and the QWOA walks support JAX arrays. Inside ``jax.grad`` / ``jax.jit``, ``probabilities()``, ``measure_one`` and ``register_probabilities`` return JAX values, and every encoding accepts traced data and trainable parameters, so ``jax.vmap`` can run an encoding over a whole dataset. Random measurement outcomes (``measure_all``, ``collapse_one``) are sampled with NumPy and cannot be differentiated.
 - The CuPy backend has been checked with a CPU stand-in for CuPy. It has not been run on a real NVIDIA GPU, because the benchmark machine has none.
 
 General gates

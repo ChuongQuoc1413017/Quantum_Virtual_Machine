@@ -32,16 +32,23 @@ def _check_angle(phi):
         raise TypeError(_TRACED_MESSAGE)
 
 def _cos_sin(phi):
-    """cos(phi/2), sin(phi/2) with cmath, or with jax.numpy when phi is a JAX array / tracer"""
+    """cos(phi/2), sin(phi/2) with cmath, or with jax.numpy when phi is a JAX tracer
+    Updated on Wednesday Dec 09, 2026: a concrete (not traced) JAX angle is used as a Python number: the NumPy kernels
+    update the state in place, and an in-place product with a JAX scalar silently built a new array instead"""
     if Qbackend.is_jax(phi):
+        if not Qbackend.is_tracer(phi):
+            phi = phi.item()
+            return cmath.cos(phi/2), cmath.sin(phi/2)
         _check_angle(phi)
         import jax.numpy as jnp
         return jnp.cos(phi/2), jnp.sin(phi/2)
     return cmath.cos(phi/2), cmath.sin(phi/2)
 
 def _exp_i(phi):
-    """exp(1j*phi) with cmath, or with jax.numpy when phi is a JAX array / tracer"""
+    """exp(1j*phi) with cmath, or with jax.numpy when phi is a JAX tracer (a concrete JAX angle as a Python number)"""
     if Qbackend.is_jax(phi):
+        if not Qbackend.is_tracer(phi):
+            return cmath.exp(1j*phi.item())
         _check_angle(phi)
         import jax.numpy as jnp
         return jnp.exp(1j*phi)
@@ -437,7 +444,14 @@ def E(wavefunction, p, n):
     prob = Qbackend.array_module(view).abs(view)**2
     new_amplitude = (1-p/2)*prob + (p/2)*prob[:, ::-1, :]
     xp = Qbackend.array_module(amplitude)
-    new_amplitude = xp.sqrt(new_amplitude).astype(amplitude.dtype).reshape(-1)
+    if Qbackend.is_jax(amplitude):
+        # Updated on Wednesday Dec 09, 2026: sqrt has an infinite derivative at 0, which made jax.grad return nan
+        # for basis states with zero probability; those entries are 0 with a zero derivative
+        positive = new_amplitude > 0
+        new_amplitude = xp.where(positive, xp.sqrt(xp.where(positive, new_amplitude, 1.0)), 0.0)
+    else:
+        new_amplitude = xp.sqrt(new_amplitude)
+    new_amplitude = new_amplitude.astype(amplitude.dtype).reshape(-1)
     # same sign convention as before: negative if real < 0 (or real == 0 and imag < 0)
     negative = (amplitude.real < 0) | ((amplitude.real == 0) & (amplitude.imag < 0))
     wavefunction.amplitude = xp.where(negative, -new_amplitude, new_amplitude)
