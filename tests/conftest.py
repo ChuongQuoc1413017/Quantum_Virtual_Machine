@@ -22,8 +22,17 @@ def _has_numba():
 
 BACKENDS = [('numpy', dict(threads=1, fusion=False)), ('numpy', dict(threads=4, fusion=False)),
             ('numpy', dict(threads=1, fusion=True))]
+def _has_jax():
+    try:
+        import jax
+        return True
+    except ImportError:
+        return False
+
 if _has_numba():
     BACKENDS += [('numba', dict(fusion=True)), ('numba', dict(fusion=False))]
+if _has_jax():
+    BACKENDS += [('jax', dict())]
 
 @pytest.fixture(params=BACKENDS, ids=lambda b: b[0] + ''.join(f'-{k}{int(v)}' for k, v in b[1].items()))
 def backend(request):

@@ -9,7 +9,7 @@ Installation
 
    pip install numpy
 
-Optional, for the faster backends (see `Backends <#backends-compiled-kernels-threads-and-gpu>`__):
+Optional, for the faster backends and automatic differentiation (see `Backends <#backends-compiled-kernels-threads-gpu-and-jax>`__):
 
 .. code:: bash
 
@@ -19,7 +19,11 @@ Optional, for the faster backends (see `Backends <#backends-compiled-kernels-thr
 
    pip install cupy-cuda12x
 
-The second one needs an NVIDIA GPU with CUDA 12. Then run your scripts from the repository folder, or add that folder to your ``PYTHONPATH``. To check the version:
+.. code:: bash
+
+   pip install jax
+
+The second one needs an NVIDIA GPU with CUDA 12. The third one gives the JAX backend (``jax[cuda12]`` runs it on a GPU). Then run your scripts from the repository folder, or add that folder to your ``PYTHONPATH``. To check the version:
 
 .. code:: python
 
@@ -29,7 +33,7 @@ The second one needs an NVIDIA GPU with CUDA 12. Then run your scripts from the 
 Tests
 -----
 
-The test suite compares every gate with an independent dense-matrix reference on every backend (NumPy, NumPy with threads, gate fusion, Numba), and checks each sub-package against known answers. It needs ``pip install pytest`` and takes a few seconds:
+The test suite compares every gate with an independent dense-matrix reference on every backend (NumPy, NumPy with threads, gate fusion, Numba, JAX), and checks each sub-package against known answers. It needs ``pip install pytest`` and takes a few seconds:
 
 .. code:: bash
 
@@ -41,6 +45,8 @@ Optional packages used by some features (none is needed for the simulator itself
 | Package                     | Used by                                                                |
 +=============================+========================================================================+
 | ``numba``, ``cupy-cuda12x`` | the compiled and GPU backends                                          |
++-----------------------------+------------------------------------------------------------------------+
+| ``jax``                     | the JAX backend (``jax.grad``, ``jax.jit``, ``jax.vmap`` over circuits)|
 +-----------------------------+------------------------------------------------------------------------+
 | ``matplotlib``              | ``draw()``, network drawings, notebooks                                |
 +-----------------------------+------------------------------------------------------------------------+

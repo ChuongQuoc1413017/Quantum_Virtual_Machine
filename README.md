@@ -17,6 +17,7 @@
   - About 28 qubits on a 16 GB laptop.
   - Optional Numba backend (all CPU cores, gate fusion), on par with Qiskit Aer.
   - Optional CuPy backend for NVIDIA GPUs.
+  - Optional JAX backend: `jax.grad`, `jax.jit` and `jax.vmap` over circuits written with the usual gates.
 - **Light.** NumPy is the only requirement.
 - **Compatible.** All 1.x code runs unchanged. Circuits import and export as **OpenQASM 2 and 3**.
 - **Beyond 30 qubits.** Lazy circuits run on stabilizer, Clifford+T, MPS or sparse simulators. Qsun picks the cheapest one.
@@ -24,7 +25,7 @@
 
 | Sub-package | What it does |
 |---|---|
-| core (`Qcircuit`, `Qgates`, `Qmeas`, `Qvisual`, `Qbackend`) | 26 gates incl. `Unitary`, `Permutation`, `Diagonal`; measurements and Pauli expectations; text and matplotlib drawings; NumPy / Numba / CuPy backends |
+| core (`Qcircuit`, `Qgates`, `Qmeas`, `Qvisual`, `Qbackend`) | 26 gates incl. `Unitary`, `Permutation`, `Diagonal`; measurements and Pauli expectations; text and matplotlib drawings; NumPy / Numba / CuPy / JAX backends |
 | `Qqasm` | OpenQASM 2.0 / 3 import and export, checked against Qiskit |
 | `Qalgorithms` | QFT, phase estimation, Grover, Shor, Deutsch–Jozsa, Bernstein–Vazirani, Quantum Monte Carlo, HHL, QSP, QSVT |
 | `Qoptimization` | VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing, QWOA |
@@ -47,6 +48,7 @@ pip install numpy
 Run your scripts from the repository folder, or add it to your `PYTHONPATH`. The optional packages are:
 - `numba`: compiled backend.
 - `cupy-cuda12x`: GPU backend.
+- `jax`: JAX backend (automatic differentiation, `jit`, `vmap`).
 - `matplotlib`: drawings.
 - `networkx`: graph import and export.
 - `ripser`: faster persistent homology in `Qdata`.

@@ -125,7 +125,7 @@ def apply_channel(wavefunction, channel, qubits, rng=None):
     weights = np.array([max(float(np.real(np.sum((K @ rho)*K.conj()))), 0.0) for K in channel.kraus])
     k = int(rng.choice(len(weights), p=weights/weights.sum()))
     K = channel.kraus[k]/np.sqrt(weights[k])
-    if len(qubits) == 1:
+    if len(qubits) == 1 and not Qbackend.is_jax(amplitude):     # JAX arrays are immutable: _matrix_on returns a new one
         _apply_raw(amplitude, wavefunction.qubit_num, qubits[0], K, {})      # in-place 2x2 kernel (diagonal fast path)
     else:
         _matrix_on(wavefunction, qubits, K)

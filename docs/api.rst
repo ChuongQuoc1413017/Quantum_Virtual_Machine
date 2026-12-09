@@ -41,6 +41,11 @@ Qsun.Qbackend
 
 .. automodule:: Qsun.Qbackend
 
+Qsun.Qjax
+~~~~~~~~~
+
+.. automodule:: Qsun.Qjax
+
 Qsun.Qencodes
 ~~~~~~~~~~~~~
 

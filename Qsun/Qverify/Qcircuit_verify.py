@@ -27,20 +27,26 @@ def replay(log, wavefunction):
     """apply the gates of a Qsun gate log (wavefunction.visual of another circuit) to wavefunction"""
     from Qsun.Qnoise.Qdensity import gate_matrix
     from Qsun.Qgates import _matrix_on, _amplitude
+    from Qsun.Qbackend import array_module, is_jax
     for entry in log:
         qubits, M = gate_matrix(entry)
         if isinstance(M, tuple):
             kind, d = M
             amplitude = _amplitude(wavefunction)
+            xp = array_module(amplitude)
             psi = amplitude.reshape([2]*wavefunction.qubit_num)
             order = qubits + [q for q in range(wavefunction.qubit_num) if q not in qubits]
-            view = np.moveaxis(psi, order, list(range(wavefunction.qubit_num)))     # a view of the amplitudes
+            view = xp.moveaxis(psi, order, list(range(wavefunction.qubit_num)))     # a view of the amplitudes
             sub = view.reshape(2**len(qubits), -1)                                 # may be a copy
             if kind == 'diagonal':
                 sub = sub*np.asarray(d)[:, None]
             else:                                                       # Grover diffusion 2|s><s| - I
                 sub = 2*sub.mean(axis=0, keepdims=True) - sub
-            view[...] = sub.reshape(view.shape)
+            if is_jax(amplitude):                 # Updated on Wednesday Dec 09, 2026: JAX arrays are immutable
+                wavefunction.amplitude = xp.moveaxis(sub.reshape(view.shape), list(range(wavefunction.qubit_num)),
+                                                     order).reshape(-1)
+            else:
+                view[...] = sub.reshape(view.shape)
         else:
             _matrix_on(wavefunction, qubits, M)
     return wavefunction

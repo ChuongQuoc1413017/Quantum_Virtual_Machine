@@ -21,7 +21,11 @@ def amplitude_encode(sample):
     qubit_num = int(math.ceil(np.log2(len(sample))))
     circuit_initial = Qubit(qubit_num)
     amplitude = circuit_initial.amplitude
-    amplitude[0:len(sample)] = Qbackend.array_module(amplitude).asarray(sample/norm)
+    xp = Qbackend.array_module(amplitude)
+    if Qbackend.is_jax(amplitude):            # JAX arrays are immutable
+        circuit_initial.amplitude = amplitude.at[0:len(sample)].set(xp.asarray(sample/norm))
+    else:
+        amplitude[0:len(sample)] = xp.asarray(sample/norm)
     return circuit_initial
 
 def qubit_encode(sample):

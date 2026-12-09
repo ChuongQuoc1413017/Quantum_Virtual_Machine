@@ -16,6 +16,7 @@ Reference: S. Marsh and J. B. Wang, Phys. Rev. Research 2, 023302 (2020);
 import numpy as np
 from Qsun.Qwave import Wavefunction
 from Qsun.Qgates import RX, _amplitude
+from Qsun.Qbackend import is_jax
 from Qsun.Qoptimization.Qqaoa import QAOA
 
 def ctqw_complete(wavefunction, t, feasible=None):
@@ -23,7 +24,12 @@ def ctqw_complete(wavefunction, t, feasible=None):
     Updated on Wednesday Dec 09, 2026: a state listed twice in feasible was counted twice in the mean but updated
     once, so the walk was not unitary (the probabilities no longer summed to 1); the set is now made unique"""
     amplitude = _amplitude(wavefunction)
-    if feasible is None:
+    if is_jax(amplitude):                      # JAX arrays are immutable: store the new array
+        if feasible is None:
+            wavefunction.amplitude = amplitude + (np.exp(-1j*t) - 1)*amplitude.mean()
+        else:
+            wavefunction.amplitude = amplitude.at[feasible].add((np.exp(-1j*t) - 1)*amplitude[feasible].mean())
+    elif feasible is None:
         amplitude += (np.exp(-1j*t) - 1)*np.mean(amplitude)
     else:
         feasible = np.unique(np.asarray(feasible, dtype=np.int64))
@@ -39,6 +45,10 @@ def ctqw_cycle(wavefunction, t):
     amplitude = _amplitude(wavefunction)
     N = len(amplitude)
     eigenvalues = 2*np.cos(2*np.pi*np.arange(N)/N)
+    if is_jax(amplitude):
+        import jax.numpy as jnp
+        wavefunction.amplitude = jnp.fft.ifft(jnp.exp(-1j*t*eigenvalues)*jnp.fft.fft(amplitude))
+        return
     amplitude[...] = np.fft.ifft(np.exp(-1j*t*eigenvalues)*np.fft.fft(amplitude))
 
 class QWOA(QAOA):

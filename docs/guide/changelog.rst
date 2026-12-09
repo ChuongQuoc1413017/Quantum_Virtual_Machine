@@ -4,12 +4,13 @@ Changelog
 - **2.0.0 (Dec 2026)**
 
   - Vectorized, in-place NumPy kernels for all gates and measurements, and for ``Qdata`` and ``Qkernels``.
-  - New ``Qsun.Qbackend`` with ``set_backend('numpy' | 'numba' | 'cupy', threads, fusion)``:
+  - New ``Qsun.Qbackend`` with ``set_backend('numpy' | 'numba' | 'cupy' | 'jax', threads, fusion)``:
 
     - optional compiled Numba kernels (``Qsun/Qcompiled.py``), multithreaded for large registers, with control-aware loops;
     - gate fusion of single-qubit gates;
     - multithreading for the NumPy backend;
-    - GPU state vectors with CuPy through the same API.
+    - GPU state vectors with CuPy through the same API;
+    - a JAX backend (``set_backend('jax')``, ``Qsun/Qjax.py``): pure gate kernels, traced gate angles and matrices, ``jax.jit`` / ``jax.grad`` / ``jax.vmap`` over circuits built with the usual gate API.
 
   - The basis bitstrings are built only when needed. Added ``Qubit(n, dtype=...)`` and ``wavefunction.qubit_num``.
   - New gates ``Unitary``, ``CUnitary`` and ``Permutation``. New measurements ``register_probabilities`` and ``measure_register``.
