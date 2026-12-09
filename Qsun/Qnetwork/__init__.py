@@ -10,7 +10,9 @@ Qsun.Qnetwork: quantum networks, network sampling and quantum error correction a
                   memory decoherence, heralded pair generation
     Qrouting    : path fidelity, best routes, routing tables, RepeaterChain (Monte Carlo with cutoffs, nested purification)
     Qqec        : stabilizer codes (repetition, Shor, Steane, five-qubit), lookup decoder, Pauli-frame and state-vector
-                  simulation, erasures, noisy syndromes, encoded transmission, DistributedQEC
+                  simulation, erasures, noisy syndromes, encoded transmission, DistributedQEC,
+                  correlated node faults (exposure, node-erasure distance d_node, node_failure_rate,
+                  correlated_logical_error_rate, optimize_placement)
     Qsampling   : classical samplers (random node / edge / walk, snowball, forest fire) and quantum-aware samplers
                   (route_sampling, functional_sampling)
     Qmodels     : graph states, their stabilizers and entanglement, continuous-time quantum walks, network Hamiltonians
@@ -26,7 +28,11 @@ from Qsun.Qnetwork.Qprotocols import (teleportation_circuit, teleport, average_t
 from Qsun.Qnetwork.Qrouting import (path_fidelity, route, routing_table, best_fidelity_matrix, RepeaterChain,
                                     distribute_entanglement)
 from Qsun.Qnetwork.Qqec import (StabilizerCode, repetition_code, shor_code, steane_code, five_qubit_code, get_code,
-                                path_pauli_channel, teleportation_channel, transmit_logical, DistributedQEC)
+                                path_pauli_channel, teleportation_channel, transmit_logical, DistributedQEC, exposure,
+                                node_disjoint_routes, node_erasure_distance, node_failure_rate, leading_failure_rate,
+                                correlated_logical_error_rate, estimated_logical_error_rate, qubit_pauli_noise, placement_exposure,
+                                nearest_placement, optimize_placement, delivery_noise, block_error_rate,
+                                extraction_plan, circuit_logical_error_rate)
 from Qsun.Qnetwork.Qsampling import (random_node, degree_node, random_edge, random_walk, snowball, forest_fire,
                                      route_sampling, functional_sampling, route_objective, spectral_objective,
                                      sample_network, SAMPLERS)

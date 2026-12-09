@@ -238,3 +238,245 @@ def test_normalized_laplacian_isolated_node():                            # S6
 def test_route_preservation_same_node():
     net = chain_network(3)
     assert route_preservation(net, net, [(1, 1)])['error'] == 0
+
+"""
+imperfect nodes: correlated faults, node-erasure distance (added on Wednesday Dec 09, 2026)
+"""
+import itertools
+from Qsun.Qnetwork.Qqec import commutes
+
+def _erasure_brute_force(code, E):
+    """uncorrectable iff some Pauli on E commutes with every stabilizer and acts as a nontrivial logical"""
+    for paulis in itertools.product('IXYZ', repeat=len(E)):
+        s = ['I']*code.n
+        for q, c in zip(E, paulis):
+            s[q] = c
+        s = ''.join(s)
+        if all(commutes(s, g) for g in code.stabilizers) and not (commutes(s, code.logical_x) and commutes(s, code.logical_z)):
+            return False
+    return True
+
+@pytest.mark.parametrize('code', [steane_code(), five_qubit_code(), repetition_code(3, 'bit')])
+def test_erasure_correctable_matches_brute_force(code):
+    for size in range(0, min(code.n, 4) + 1):
+        for E in itertools.combinations(range(code.n), size):
+            assert code.erasure_correctable(E) == _erasure_brute_force(code, E)
+
+def test_erasure_counts_and_distance():
+    for code, fatal in [(steane_code(), 7), (five_qubit_code(), 10), (shor_code(), 30)]:
+        assert all(code.erasure_correctable(E) for k in range(code.distance) for E in itertools.combinations(range(code.n), k))
+        assert sum(not code.erasure_correctable(E) for E in itertools.combinations(range(code.n), code.distance)) == fatal
+        assert not code.erasure_correctable(range(code.n))
+
+def test_single_path_has_network_distance_one():                          # P2
+    net = grid_network(4, 4)
+    path = net.shortest_path(5, 15, 'fidelity')
+    exposed = exposure([15]*7, [path]*7, reliable=[5, 15])
+    assert set(exposed) == set(path[1:-1]) and all(len(q) == 7 for q in exposed.values())
+    assert node_erasure_distance('steane', exposed)['distance'] == 1
+
+def test_network_distance_bounds_and_spread():                            # P1
+    code = steane_code()
+    rng = np.random.default_rng(0)
+    for _ in range(40):
+        placement = list(rng.integers(0, 5, 7))
+        r = node_erasure_distance(code, exposure(placement))
+        low, high = r['bounds']
+        assert low <= r['distance'] <= high
+    assert node_erasure_distance(code, exposure(list(range(7))))['distance'] == 3      # one qubit per node
+    assert node_erasure_distance(code, exposure([0]*7, reliable=[0]))['distance'] == np.inf
+
+def test_node_disjoint_routes():
+    net = grid_network(4, 4)
+    routes = node_disjoint_routes(net, 5, [0, 3, 12, 15, 0])
+    inner = [set(r[1:-1]) for r in routes[:4]]
+    assert all(not (a & b) for a, b in itertools.combinations(inner, 2))
+    assert routes[4] == routes[0] and all(r[0] == 5 for r in routes)
+
+def test_node_failure_rate_exact_and_scaling():                           # P3
+    code = steane_code()
+    exposed = exposure([0, 0, 1, 1, 2, 2, 3])
+    d_node = node_erasure_distance(code, exposed)['distance']
+    exact = node_failure_rate(code, exposed, 0.2)
+    mc = node_failure_rate(code, exposed, 0.2, n_shots=100000, seed=1)
+    assert exact['exact'] and abs(mc['failure_rate'] - exact['failure_rate']) < 5*mc['stderr']
+    fatal_sets = sum(not code.erasure_correctable(set().union(*(exposed[v] for v in S)))
+                     for S in itertools.combinations(exposed, d_node))
+    q = 1e-4
+    assert node_failure_rate(code, exposed, q)['failure_rate']/q**d_node == pytest.approx(fatal_sets, rel=1e-2)
+    assert node_failure_rate(code, exposed, {0: 0, 1: 0, 2: 0, 3: 1.0})['failure_rate'] == 0
+
+def test_heralded_losses_are_cheaper():
+    net = chain_network(3, fidelity=0.999, length=20, attenuation=0.2)
+    d = DistributedQEC(net, 'steane', [0, 1, 2, 1, 2, 1, 2], source=0)
+    blind = d.logical_error_rate(n_shots=20000, seed=0)['logical_error_rate']
+    known = d.logical_error_rate(n_shots=20000, heralded=True, seed=0)['logical_error_rate']
+    assert known < blind
+
+"""
+M2: node failures with Pauli noise, placement search (added on Wednesday Dec 09, 2026)
+"""
+@pytest.mark.parametrize('code', [steane_code(), five_qubit_code(), shor_code()])
+def test_correctable_erasures_always_decoded(code):
+    patterns = [m for m in itertools.product((False, True), repeat=code.n)
+                if any(m) and code.erasure_correctable([q for q in range(code.n) if m[q]])]
+    erased = np.array(patterns*20)
+    r = code.logical_error_rate(0, 0, 0, len(erased), erased=erased, seed=0)
+    assert r['logical_error_rate'] == 0
+
+def test_correlated_monte_carlo_limits():
+    code = steane_code()
+    spread = exposure(list(range(7)))
+    pauli_only = correlated_logical_error_rate(code, spread, 0.0, 0.01, 200000, seed=0)
+    reference = code.logical_error_rate(0.0025, 0.0025, 0.0025, 200000, seed=1)
+    assert pauli_only['erasure_rate'] == 0
+    assert abs(pauli_only['logical_error_rate'] - reference['logical_error_rate']) < 4*np.hypot(pauli_only['stderr'], reference['stderr'])
+    grouped = exposure([0, 0, 1, 1, 2, 2, 3])
+    mc = correlated_logical_error_rate(code, grouped, 0.1, 0.0, 100000, seed=2)['logical_error_rate']
+    assert mc <= node_failure_rate(code, grouped, 0.1)['failure_rate']        # a correctable erasure never fails
+
+def test_fatal_sets_and_leading_rate():
+    code = steane_code()
+    r = node_erasure_distance(code, exposure(list(range(7))), count=True)
+    assert r['n_fatal'] == 7 and sorted(map(sorted, r['fatal_sets'])) == sorted(map(list, [(0, 1, 2), (0, 3, 4), (0, 5, 6),
+                                                                              (1, 3, 5), (1, 4, 6), (2, 3, 6), (2, 4, 5)]))
+    assert leading_failure_rate(r['fatal_sets'], 0.01) == pytest.approx(7e-6)
+    q = {v: 0.01 for v in range(7)}
+    q[0] = 0.0
+    assert leading_failure_rate(r['fatal_sets'], q) == pytest.approx(4e-6)
+
+def test_optimize_placement_on_grid():
+    net = grid_network(4, 4)                                   # every node stores 2 qubits
+    code = steane_code()
+    nearest = nearest_placement(net, code, 5)
+    assert all(nearest.count(v) <= 2 for v in nearest)
+    assert node_erasure_distance(code, placement_exposure(net, 5, nearest)[0])['distance'] == 2
+    best = optimize_placement(net, code, 5, q=0.01, objective='nodes', n_restarts=3, n_steps=200, seed=0)
+    assert best['d_node'] == 3 and best['n_fatal'] == 7 and len(set(best['placement'])) == 7
+    assert best['leading'] == pytest.approx(7e-6)
+    direct = optimize_placement(net, code, 5, q=0.01, mode='direct', objective='nodes', n_restarts=2, n_steps=100, seed=0)
+    assert direct['d_node'] <= 2                               # degree 4 encoding node: Fano argument of M1
+
+def test_erasure_failure_probability():
+    code = steane_code()
+    assert code.erasure_failure_probability((), {0: 'X'}) == 0                  # one error is corrected
+    assert code.erasure_failure_probability((0, 1)) == 0                        # two erasures are corrected
+    assert code.erasure_failure_probability((0, 1, 2)) > 0.5                    # a whole Fano line is lost
+    assert code.erasure_failure_probability((0,), {2: 'X'}) > 0                 # erasure + error can fail (2e + s = d)
+
+def test_estimate_matches_monte_carlo():
+    code = steane_code()
+    for placement in ([0, 0, 1, 1, 2, 2, 3], list(range(7))):
+        ex = exposure(placement)
+        for q, p in [(0.01, 0.001), (0.001, 0.01)]:
+            e = estimated_logical_error_rate(code, ex, q, p)
+            m = correlated_logical_error_rate(code, ex, q, p, 300000, seed=4)
+            assert abs(e - m['logical_error_rate']) < 0.25*e + 4*m['stderr']
+
+def test_joint_objective_beats_start():
+    net = waxman_network(20, fidelity_per_km=0.0003, seed=1)
+    code = steane_code()
+    q = {v: 0.02 for v in net.node_list()}
+    source = max(net.node_list(), key=net.degree)
+    start = nearest_placement(net, code, source)
+    best = optimize_placement(net, code, source, q=q, initial=start, n_restarts=1, n_steps=150, seed=0)
+    start_estimate = estimated_logical_error_rate(code, placement_exposure(net, source, start)[0], q,
+                                                  qubit_pauli_noise(net, source, start))
+    assert best['estimate'] <= start_estimate
+    with pytest.raises(ValueError):
+        optimize_placement(net, code, source, objective='fastest')
+
+"""
+M3: waiting time, rebuilds, memory decay, direct sending (added on Wednesday Dec 09, 2026)
+"""
+def test_per_shot_noise_and_losses():
+    code = steane_code()
+    ex = exposure(list(range(7)))
+    a = correlated_logical_error_rate(code, ex, 0.0, np.full((50000, 7), 0.02), 50000, seed=0)
+    b = correlated_logical_error_rate(code, ex, 0.0, 0.02, 50000, seed=0)
+    assert a['logical_error_rate'] == b['logical_error_rate']
+    lossy = correlated_logical_error_rate(code, ex, 0.0, 0.0, 100000, loss=0.1, seed=0)
+    reference = code.logical_error_rate(0, 0, 0, 100000, erasure=0.1, seed=5)
+    assert abs(lossy['logical_error_rate'] - reference['logical_error_rate']) < 4*np.hypot(lossy['stderr'], reference['stderr'])
+
+def test_delivery_noise_limits():
+    net = grid_network(3, 3, fidelity=0.99, length=2)              # infinite coherence time
+    placement = [0, 2, 6, 8, 1, 3, 5]
+    d = delivery_noise(net, 4, placement, n_runs=2000, seed=0)
+    assert np.allclose(d['p'], d['p'][0]) and np.allclose(d['p'][0], qubit_pauli_noise(net, 4, placement), atol=1e-12)
+    assert d['rebuilds'] == 1.0 and d['mean_time'] > 0
+    slow = grid_network(3, 3, fidelity=0.99, length=2, coherence_time=1e-3)
+    assert delivery_noise(slow, 4, placement, n_runs=2000, seed=0)['p'].mean() > d['p'].mean()
+    flaky = delivery_noise(net, 4, placement, q=0.3, n_runs=4000, seed=0)
+    assert flaky['mean_time'] > d['mean_time'] and flaky['rebuilds'] > 1.1
+    direct = delivery_noise(net, 4, placement, mode='direct', n_runs=10)
+    assert np.all(direct['loss'] > 0) and direct['mean_time'] == 0
+
+def test_estimate_with_losses():
+    code = steane_code()
+    ex = exposure(list(range(7)))
+    e = estimated_logical_error_rate(code, ex, 0.001, 0.001, loss=0.02)
+    m = correlated_logical_error_rate(code, ex, 0.001, 0.001, 300000, loss=0.02, seed=6)
+    assert abs(e - m['logical_error_rate']) < 0.3*e + 4*m['stderr']
+    assert estimated_logical_error_rate(code, ex, 0.001, 0.001, loss=0.02) > estimated_logical_error_rate(code, ex, 0.001, 0.001)
+
+def test_short_memories_keep_qubits_close():                             # H2
+    code = steane_code()
+    spread = []
+    for T in (np.inf, 1e-3):
+        net = grid_network(4, 4, fidelity=0.999, length=2, coherence_time=T)
+        best = optimize_placement(net, code, 5, q=0.02, waiting=True, n_samples=300, n_restarts=3, n_steps=250, seed=0)
+        spread.append(best['d_node'])
+    assert spread[0] == 3 and spread[1] == 2
+
+"""
+M4: circuit-level syndrome extraction across the nodes (added on Wednesday Dec 09, 2026)
+"""
+@pytest.mark.parametrize('scheme', ['bare', 'ghz'])
+def test_noiseless_extraction_gives_exact_syndromes(scheme):
+    from Qsun.Qnetwork.Qqec import _extract, _extract_ghz
+    extract = _extract_ghz if scheme == 'ghz' else _extract
+    rng = np.random.default_rng(0)
+    for code in (steane_code(), five_qubit_code(), shor_code()):
+        net = grid_network(3, 3)
+        plan = extraction_plan(code, net, list(range(code.n)), scheme=scheme)
+        for _ in range(100):
+            e = ''.join(rng.choice(list('IXYZ'), code.n))
+            x, z = pauli_bits(e)
+            X, Z = x[None].copy(), z[None].copy()
+            s = extract(code, net, plan, X, Z, rng, False, False, False)[0]
+            assert tuple(s) == code.syndrome(e) and (X[0] == x).all() and (Z[0] == z).all()
+
+def test_extraction_plan_counts():
+    code = steane_code()
+    net = grid_network(4, 4)
+    spread = extraction_plan(code, net, [0, 2, 7, 8, 10, 13, 15], scheme='ghz')
+    assert spread['n_remote'] == 18 and spread['n_local'] == 24                 # 3 of 4 cat qubits remote
+    close = extraction_plan(code, net, [1, 1, 4, 4, 6, 6, 9])
+    assert close['n_remote'] < 18
+    for stab, a in zip(code.stabilizers, close['ancilla_nodes']):
+        support = [close['placement'][j] for j, c in enumerate(stab) if c != 'I']
+        assert support.count(a) == max(support.count(v) for v in support)
+    with pytest.raises(ValueError):
+        extraction_plan(code, net, list(range(7)), scheme='flag')
+
+def test_noiseless_circuit_equals_code_capacity():
+    code = steane_code()
+    net = grid_network(4, 4, fidelity=1.0)
+    a = circuit_logical_error_rate(code, net, list(range(7)), p=0.03, n_shots=200000, seed=0)
+    b = code.logical_error_rate(0.0075, 0.0075, 0.0075, 200000, seed=1)
+    assert abs(a['logical_error_rate'] - b['logical_error_rate']) < 4*np.hypot(a['stderr'], b['stderr'])
+
+def test_ghz_extraction_is_fault_tolerant():
+    code = steane_code()
+    spread = [0, 2, 7, 8, 10, 13, 15]
+    rates = {}
+    for scheme in ('ghz', 'bare'):
+        r = [circuit_logical_error_rate(code, grid_network(4, 4, fidelity=1.0, length=2, gate_fidelity=1 - e), spread, n_shots=100000,
+                                        rounds=6, scheme=scheme, seed=1)['logical_error_rate'] for e in (3e-3, 1e-3)]
+        rates[scheme] = r[0]/r[1]
+    assert rates['ghz'] > 6 > rates['bare']                  # quadratic vs about linear in the gate error
+    readout = grid_network(4, 4, fidelity=1.0, measurement_fidelity=0.99)    # readout errors only
+    assert circuit_logical_error_rate(code, readout, spread, n_shots=20000, seed=0)['logical_error_rate'] == 0
+    with pytest.raises(ValueError):
+        circuit_logical_error_rate(code, readout, spread, n_shots=10, rule='first')
