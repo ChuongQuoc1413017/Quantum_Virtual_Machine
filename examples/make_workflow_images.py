@@ -392,7 +392,8 @@ def analysis():
          rows=[('Resource theory', ['', '', 'entanglement_entropy,\nmeyer_wallach', '', '', 'no entanglement or\nno magic → easy']),
                ('', ['', '', 'stabilizer_renyi_entropy,\nl1_coherence', '', '', '']),
                ('Complexity theory', ['', '', '', 'circuit_resources', 'simulation_cost,\nquery_complexity', 'complexity_profile']),
-               ('Variational circuits', ['', '', 'entangling_capability', 'expressibility', 'barren_plateau_scan,\nfit_scaling', 'trainable?'])])
+               ('Variational circuits', ['', '', 'entangling_capability', 'expressibility', 'barren_plateau_scan,\nfit_scaling', 'trainable?']),
+               ('Lie algebras', ['ansatz_generators', '', 'DynamicalLieAlgebra', '', 'dla_scan,\nlie_algebraic_variance', 'reachable?\nbarren plateau?'])])
 
 def finance():
     flow('finance_workflow.png', 'Workflow: quantum finance with Qsun.Qfinance',
