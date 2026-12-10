@@ -641,3 +641,40 @@ def test_link_tomography():
         net.add_edge(u, v, fidelity=float(rng.uniform(0.85, 0.99)))
     estimates = Qt.estimate_links(net, 200000, seed=5)
     assert max(abs(w - net.werner(*e)) for e, w in estimates.items()) < 0.06
+
+"""
+M5: measurement-aware placement (added on Thursday Dec 10, 2026)
+"""
+def test_extraction_fault_rate():
+    code = steane_code()
+    spread = [0, 2, 7, 8, 10, 13, 15]
+    clean = extraction_plan(code, grid_network(4, 4, length=2), spread, scheme='ghz')
+    assert clean['fault_rate'] == pytest.approx(clean['pair_error'])                # perfect gates and readout
+    e = 1e-3
+    noisy = extraction_plan(code, grid_network(4, 4, length=2, gate_fidelity=1 - e, measurement_fidelity=1 - e), spread,
+                            scheme='ghz')
+    assert noisy['fault_rate'] == pytest.approx(noisy['pair_error'] + 2*e*noisy['n_local'])
+
+def test_estimate_extraction_term():
+    code = steane_code()
+    ex = exposure(list(range(7)))
+    base = estimated_logical_error_rate(code, ex, 0.01, 0.002)
+    terms = {'fault_rate': 0.05, 'A': 0.5, 'B': 0.4, 'C': 0.3}
+    single = 7*0.01                                                                # every single node failure is correctable
+    expected = base + 0.05*(0.5*0.05 + 0.4*single + 0.3*7*0.002)
+    assert estimated_logical_error_rate(code, ex, 0.01, 0.002, extraction=terms) == pytest.approx(expected)
+
+def test_measurement_aware_placement():
+    code = steane_code()
+    constants = calibrate_extraction(code)
+    assert constants['A'] > 0 and constants['median_error'] < 0.2
+    assert calibrate_extraction(code) is constants                                 # cached
+    e = 1e-3
+    net = grid_network(4, 4, length=2, fidelity=1 - 0.75*e, gate_fidelity=1 - e, measurement_fidelity=1 - e,
+                       coherence_time=1.0)
+    aware = optimize_placement(net, code, 5, q=0.02, extraction=constants, n_restarts=3, n_steps=250, seed=0)
+    blind = optimize_placement(net, code, 5, q=0.02, n_restarts=3, n_steps=250, seed=0)
+    assert aware['d_node'] == 2 and blind['d_node'] == 3                           # noisy circuits: keep qubits close
+    mc = lambda placement: block_error_rate(code, net, 5, placement, q=0.02, n_shots=60000, rounds=6,
+                                            seed=1)['logical_error_rate']
+    assert mc(aware['placement']) < mc(blind['placement'])

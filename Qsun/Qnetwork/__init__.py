@@ -34,7 +34,7 @@ from Qsun.Qnetwork.Qqec import (StabilizerCode, StabilizerGroup, css_code, bivar
                                 node_disjoint_routes, node_erasure_distance, node_failure_rate, leading_failure_rate,
                                 correlated_logical_error_rate, estimated_logical_error_rate, qubit_pauli_noise, placement_exposure,
                                 nearest_placement, optimize_placement, delivery_noise, block_error_rate,
-                                extraction_plan, circuit_logical_error_rate)
+                                extraction_plan, circuit_logical_error_rate, calibrate_extraction)
 from Qsun.Qnetwork.Qsampling import (random_node, degree_node, random_edge, random_walk, snowball, forest_fire,
                                      route_sampling, functional_sampling, route_objective, spectral_objective,
                                      sample_network, SAMPLERS)
