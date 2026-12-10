@@ -35,6 +35,14 @@ Changelog
   - New sub-package ``Qsun.Qanalysis``: entanglement, coherence and magic measures, circuit resource counting (T-count, depth), classical-simulation cost, query complexity, complexity profiles, scaling fits, expressibility and barren-plateau analysis.
   - New circuit drawings (``Qsun/Qvisual.py``): compact text with angles and wrapping, ASCII mode, and a matplotlib figure (``draw()``). Gates record their angles, and ``S`` and ``T`` now appear as a single gate.
   - New example notebooks in ``examples/``: a getting-started tutorial, VQE, quantum algorithms, quantum optimization, quantum machine learning, algorithm analysis, quantum finance, and a comparison with Qsun 1.0, Qiskit, PennyLane, Cirq and Qulacs.
+  - Dec 10, 2026: new module ``Qsun.Qanalysis.Qlie_algebra`` (dynamical Lie algebras of parameterized circuits):
+
+    - ``lie_bracket``, ``lie_closure`` and ``DynamicalLieAlgebra``: exact Pauli algebra on bit masks, closure by nested commutators with the generators, Pauli-string bases for any number of qubits.
+    - Structure: dimension, controllability (su(2^n)), center, simple ideals with their rank and name (su, so, sp, exceptional), g-purity.
+    - ``lie_algebraic_variance``: variance of deep circuits from the DLA (Ragone et al. 2024), with a flag when it is exact. ``dla_circuit`` builds the circuit, to check the prediction by sampling.
+    - ``ansatz_generators`` (TFIM, XY, Heisenberg, hardware-efficient, QAOA, multi-angle QAOA) and ``dla_scan`` (polynomial or exponential growth).
+    - 6 regression tests against dense matrices, known DLAs (so(2n), u(n), su(2^n), SU(2) symmetry) and sampled variances.
+
   - Dec 10, 2026: new module ``Qsun.Qnetwork.Qtomography`` (partial-access tomography of network graph states):
 
     - Region views: ``region_stabilizers``, ``same_region_view``, ``fiber_size`` and ``hidden_links`` describe exactly what an observer holding some nodes sees, with GF(2) linear algebra (no state vector).

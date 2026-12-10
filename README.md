@@ -31,7 +31,7 @@
 | `Qoptimization` | VQE, QAOA, QUBO tools, Grover Adaptive Search, quantum annealing, QWOA |
 | `Qml` | Quantum kernels, QSVC, QNN, quantum PCA, quantum reservoir computing |
 | `Qnoise` | Kraus channels, T1/T2, readout errors, trajectories, exact density matrices, mitigation |
-| `Qanalysis` | Entanglement, coherence, magic, T-count, simulation cost, query complexity, barren plateaus |
+| `Qanalysis` | Entanglement, coherence, magic, T-count, simulation cost, query complexity, barren plateaus, dynamical Lie algebras |
 | `Qfinance` | Option pricing, portfolio optimization, VaR / CVaR, credit risk; QPE-based and iterative amplitude estimation, gate-level state preparation |
 | `Qdata` | Data complexity (arXiv:2509.16410): `Classical` (entropy, intrinsic dimension, mutual information, compressibility, topology) and `Quantum` (entanglement, magic, QFI, kernel rank, embedded data) |
 | `Qsimulator` | Lazy circuits (hundreds of qubits); stabilizer, Clifford+T, MPS, sparse and state-vector simulators; `simulate()` picks the cheapest |

@@ -251,6 +251,11 @@ Qsun.Qanalysis.Qexpressibility
 
 .. automodule:: Qsun.Qanalysis.Qexpressibility
 
+Qsun.Qanalysis.Qlie_algebra
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: Qsun.Qanalysis.Qlie_algebra
+
 Qsun.Qanalysis.Qresources
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 

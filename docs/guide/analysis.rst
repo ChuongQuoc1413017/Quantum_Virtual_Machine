@@ -18,6 +18,8 @@ Quantum algorithms are powered by **resources** (entanglement, coherence and mag
 +---------------------+------------------------------------------------------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | ``Qexpressibility`` | ``expressibility``, ``entangling_capability``, ``gradient_variance``, ``barren_plateau_scan``                                                        | Diagnostics of variational circuits                                                                                                                                                                                                                                                            |
 +---------------------+------------------------------------------------------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| ``Qlie_algebra``    | ``DynamicalLieAlgebra``, ``lie_closure``, ``lie_algebraic_variance``, ``dla_scan``                                                                   | Dynamical Lie algebras of parameterized circuits: Lie closure, controllability, center and simple ideals, g-purity, Lie-algebraic variance (barren plateaus)                                                                                                                                   |
++---------------------+------------------------------------------------------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. code:: python
 
@@ -41,3 +43,36 @@ Quantum algorithms are powered by **resources** (entanglement, coherence and mag
    print(query_complexity('grover', n=20))                         # 804 quantum vs ~524288 classical queries
    print(complexity_profile('shor')['speedup'])
    print(barren_plateau_scan([2, 4, 6], cost='global', n_samples=100)['variance'])   # shrinks with n
+
+Dynamical Lie algebras (``Qlie_algebra``)
+-----------------------------------------
+
+A circuit :math:`U(\theta) = \prod_k e^{-i\theta_k H_k}` can only reach the Lie group of its **dynamical Lie algebra** (DLA) :math:`\mathfrak g = \langle iH_1, \dots, iH_m \rangle_{\mathrm{Lie}}`, the span of the generators and all their nested commutators. The DLA decides:
+
+- **controllability**: :math:`\mathfrak g = \mathfrak{su}(2^n)`, dimension :math:`4^n - 1`;
+- **barren plateaus**: for deep circuits, :math:`\mathrm{Var}[\ell] = \sum_j P_{\mathfrak g_j}(\rho) P_{\mathfrak g_j}(O) / \dim \mathfrak g_j` over the simple ideals :math:`\mathfrak g_j` (Ragone et al. 2024), exact when :math:`O` or :math:`\rho` lies in :math:`i\mathfrak g`;
+- **classical simulability**: a DLA of polynomial dimension allows Lie-algebraic simulation.
+
+Generators are Hamiltonians in the Qsun format ``[(coefficient, 'pauli string'), ...]`` or Pauli strings. Brackets use exact Pauli algebra on bit masks. When every generator is a single Pauli string, the DLA basis stays made of Pauli strings, for any number of qubits. The simple ideals come from the adjoint representation. Each ideal is named from its dimension and rank: su, so, sp, or an exceptional algebra.
+
+.. code:: python
+
+   import numpy as np
+   from Qsun.Qanalysis import (DynamicalLieAlgebra, ansatz_generators, lie_algebraic_variance, dla_circuit,
+                               dla_scan)
+   from Qsun.Qmeas import pauli_string_expectation
+
+   tfim = ansatz_generators('tfim', 4)                 # Z_i Z_i+1 and X_i, one parameter each
+   dla = DynamicalLieAlgebra(tfim)
+   print(dla.dimension, dla.summary()['structure'])   # 28 so(8): free fermions, dim n(2n-1)
+   print(DynamicalLieAlgebra(ansatz_generators('hea', 3)).is_controllable())   # True: su(8)
+   print(DynamicalLieAlgebra(ansatz_generators('xy', 4)).summary()['structure'])  # su(4) + u(1)
+
+   gens = ansatz_generators('tfim', 3)
+   prediction = lie_algebraic_variance(np.eye(8)[0], 'ZZI', gens)               # 2/15, exact
+   samples = [pauli_string_expectation(dla_circuit(np.random.uniform(0, 2*np.pi, 30*len(gens)), gens), 'ZZI')
+              for _ in range(1000)]
+   print(prediction['variance'], np.var(samples))     # about 0.133 both
+
+   print(dla_scan('tfim', [2, 3, 4, 5, 6])['growth'])  # 'polynomial': no barren plateau from the DLA
+   print(dla_scan('hea', [1, 2, 3, 4])['growth'])      # 'exponential': su(2^n)
